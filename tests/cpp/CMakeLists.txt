@@ -692,6 +692,13 @@ openppp2_add_cpp_test(vmux_qa001_ack_malicious_test SOURCES
 openppp2_add_cpp_test(mux_transport_adapter_test SOURCES
     mux_transport_adapter_test.cpp)
 target_link_libraries(mux_transport_adapter_test PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+# The route-list fetch has to frame its body exactly: a truncated body would be
+# applied as if it were a complete route list, and that changes the routing
+# policy of the client.
+openppp2_add_cpp_test(chnroutes2_http_framing_test SOURCES
+    chnroutes2_http_framing_test.cpp)
+target_include_directories(chnroutes2_http_framing_test PRIVATE
+    "${OPENPPP2_ROOT}/common")
 openppp2_add_cpp_test(runtime_readiness_test SOURCES
     runtime_readiness_test.cpp)
 openppp2_add_cpp_test(runtime_lifecycle_test SOURCES
