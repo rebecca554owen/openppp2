@@ -50,11 +50,9 @@ namespace ppp {
             virtual void                                                                        Dispose() noexcept override;
             /** @brief Returns the cached remote TCP endpoint. */
             virtual boost::asio::ip::tcp::endpoint                                              GetRemoteEndPoint() noexcept override;
-            /** @brief Main/server sockets are authenticated TCP carriers; child flows are not. */
+            /** @brief TCP transports are authenticated carriers for main, child and server flows. */
             AuthenticatedCarrierKind                                                            GetAuthenticatedCarrierKind() const noexcept override {
-                return role_ == TcpTransmissionRole::Child
-                    ? AuthenticatedCarrierKind::None
-                    : AuthenticatedCarrierKind::Tcp;
+                return AuthenticatedCarrierKind::Tcp;
             }
             /** @brief Only raw per-flow TCP carriers can preserve receive after send shutdown. */
             bool                                                                                SupportsSendHalfClose() const noexcept override;
@@ -62,6 +60,8 @@ namespace ppp {
             bool                                                                                ShutdownSend() noexcept override;
             /** @brief Reports a clean TCP peer FIN observed by ReadBytes. */
             bool                                                                                IsReceiveClosed() const noexcept override;
+            /** @brief Drains the unread receive queue so close() emits FIN instead of RST. */
+            bool                                                                                DrainReceive() noexcept override;
             /** @brief Keeps the carrier alive on a clean peer FIN (any role); see ITransmission. */
             bool                                                                                EnableReceiveHalfClose() noexcept override;
             /**

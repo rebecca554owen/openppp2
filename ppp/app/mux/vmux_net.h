@@ -15,6 +15,7 @@
 #include <ppp/app/mux/MuxAckTracker.h>
 #include <ppp/app/mux/MuxRetransmitBuffer.h>
 #include <ppp/app/mux/MuxFecCodec.h>
+#include <mutex>
 #include <ppp/app/mux/MuxRxBackpressure.h>
 #include <ppp/app/mux/MuxRxQueueLimit.h>
 #include <ppp/app/mux/MuxTxBackpressure.h>
@@ -266,9 +267,22 @@ namespace vmux {
             bool                                                                    rtx_parked = false;    ///< Held off the active ring by the retransmit send window (active stays true so enqueue does not re-add it).
         };
 
+        /**
+         * @brief A flow that finished here, remembered for a while.
+         * @details The peer keeps retransmitting until it hears that the frames
+         *          were taken.  Without the record those frames look like frames
+         *          of a flow this side never had, and they are refused as
+         *          unknown instead of acknowledged.
+         */
+        struct closed_flow_record {
+            uint32_t                                                                last_dsn = 0;  ///< The last DSN delivered for the finished flow.
+            uint64_t                                                                tick = 0;      ///< When the flow was recorded.
+        };
+
         typedef vmux::unordered_map<uint32_t, vmux_skt_ptr>                         vmux_skt_map;
         typedef vmux::unordered_map<uint32_t, flow_rx_context>                      vmux_flow_map;
         typedef vmux::unordered_map<uint32_t, flow_tx_context>                      vmux_tx_flow_map;
+        typedef vmux::unordered_map<uint32_t, closed_flow_record>                   vmux_closed_flow_map;
         typedef vmux::list<uint32_t>                                                vmux_tx_active_list;
     public:
         enum mux_mode {
@@ -555,6 +569,21 @@ namespace vmux {
         vmux_skt_ptr                                                                get_connection(uint32_t connection_id) noexcept;
         /** @brief Remove and return connection when pointer identity matches. */
         vmux_skt_ptr                                                                release_connection(uint32_t connection_id, vmux_skt* refer_pointer) noexcept;
+        /**
+         * @brief Releases a connection and posts its end-of-stream frame.
+         * @details The FIN must carry the next DSN of the flow's send sequence
+         *          space: the flow v2 receiver delivers the frames of a flow
+         *          strictly in DSN order and silently drops a stale DSN as a
+         *          duplicate, so a FIN whose DSN restarted at 1 is discarded
+         *          and the peer never observes the end of the stream.
+         *          release_connection() erases the per-flow send DSN counter,
+         *          so the counter is carried across the release and dropped
+         *          once the FIN has been queued. The frames that were still
+         *          queued for the flow keep the DSNs they were given, so a
+         *          truncated stream shows up at the peer as a DSN gap instead
+         *          of a clean end of stream.
+         */
+        bool                                                                        release_connection_and_post_fin(uint32_t connection_id, vmux_skt* refer_pointer) noexcept;
 
         /** @brief Insert or process out-of-order inbound packet (zero-copy variant when owner is provided). */
         bool                                                                        packet_input_unorder(const vmux_linklayer_ptr& linklayer, vmux_hdr* h, int length, uint64_t now, const std::shared_ptr<Byte>& owner = NULLPTR) noexcept;
@@ -606,6 +635,20 @@ namespace vmux {
         void                                                                        note_ack_pending(uint32_t connection_id, uint32_t seq, uint64_t now) noexcept;
         /** @brief Emit a cmd_ack frame when the delayed-ACK policy says so (strand-affine). */
         void                                                                        maybe_send_ack(uint64_t now, bool force) noexcept;
+        /**
+         * @brief Answer a frame the peer retransmitted because it never saw our ACK.
+         * @details A retransmission means the peer has NOT seen our acknowledgement
+         *          for that frame -- the ACK was lost, or it was queued behind bulk
+         *          data on a congested carrier and arrived too late.  Answering the
+         *          duplicate is what makes that recoverable: without it the peer
+         *          keeps the frame in its retransmit buffer, retransmits it until
+         *          its attempt budget runs out, and then resets the flow -- killing
+         *          every unrelated transfer in flight.
+         * @param connection_id Flow whose delivered frame was retransmitted.
+         * @param seq           Sequence of the retransmitted frame.
+         * @param now           Monotonic tick in milliseconds.
+         */
+        void                                                                        reack_delivered(uint32_t connection_id, uint32_t seq, uint64_t now) noexcept;
         /** @brief Process an inbound cmd_ack payload: release acked frames, drive fast retransmit. */
         void                                                                        packet_input_ack(Byte* buffer, int buffer_size, uint64_t now) noexcept;
         /** @brief Process an inbound cmd_fec payload: cache the group, attempt single-loss recovery. */
@@ -628,8 +671,25 @@ namespace vmux {
         void                                                                        reliability_tick() noexcept;
         /** @brief Arm the reliability maintenance timer (no-op unless negotiated). */
         void                                                                        start_reliability_timer() noexcept;
-        /** @brief Drop reliability state of one connection space (flow reset / release). */
-        void                                                                        release_flow_reliability_state(uint32_t connection_id) noexcept;
+        /** @brief Drop reliability state of one connection space (flow reset / release).
+         *  @param keep_frames Keep the retained frames of the connection space: their
+         *         sequence numbers were spent when they were queued, so dropping them
+         *         leaves a hole in the peer's sequence space. */
+        void                                                                        release_flow_reliability_state(uint32_t connection_id, bool keep_frames = false) noexcept;
+        /** @brief The sender's fail deadline: the time a frame that spent its attempt budget is still given. */
+        uint64_t                                                                    rtx_fail_after_ms() const noexcept;
+        /** @brief The gap timeout a receiver must use before declaring a hole permanent. */
+        uint64_t                                                                    effective_gap_timeout() const noexcept;
+        /** @brief Fail the connections of the frames that spent their budget AND aged past the fail deadline. */
+        void                                                                        fail_exhausted_frames(uint64_t now) noexcept;
+        /** @brief Remember a finished flow so its retransmitted frames are acknowledged instead of refused. */
+        void                                                                        remember_closed_flow(uint32_t connection_id, uint32_t last_dsn, uint64_t now) noexcept;
+        /** @brief Remember a finished flow from its receive context, if it still has one. */
+        void                                                                        remember_closed_flow_from_context(uint32_t connection_id) noexcept;
+        /** @brief Acknowledge a frame of an already finished flow with the flow's real delivery frontier. */
+        void                                                                        acknowledge_closed_flow(uint32_t connection_id, uint32_t seq, uint64_t now) noexcept;
+        /** @brief Tell the peer that this flow is gone, so it stops retransmitting into the void. */
+        void                                                                        refuse_flow(uint32_t connection_id) noexcept;
         /** @brief Fold one sent data frame into the running FEC group (strand-affine). */
         void                                                                        fec_note_sent(const std::shared_ptr<Byte>& packet, int packet_length, uint64_t now) noexcept;
         /** @brief Cache one received data frame and advance pending FEC groups (strand-affine). */
@@ -743,6 +803,8 @@ namespace vmux {
         void                                                                        on_link_exit(const vmux_linklayer_ptr& linklayer, const char* reason) noexcept;
         /** @brief Count handshake-complete non-retiring carriers (strand-affine). */
         size_t                                                                      count_live_carriers(const vmux_linklayer_ptr& except = NULLPTR) const noexcept;
+        /** @brief Drains the carrier's local receive queue before it is closed, so the close emits FIN and not RST. */
+        void                                                                        drain_carrier_receive(const IMuxTransportPtr& connection) noexcept;
         /** @brief True when the link still has room under the per-link byte high-water. */
         static bool                                                                 link_has_byte_credit(const vmux_linklayer_ptr& linklayer, int packet_length) noexcept;
         /** @brief Enqueue one data frame into the per-flow DRR queue (strand-affine). @return false when the per-flow cap rejected it (never silently dropped). */
@@ -921,6 +983,9 @@ namespace vmux {
         size_t                                                                      rtx_flow_window_bytes_ = (size_t)PPP_MUX_RTX_FLOW_MAX_BYTES; ///< Per-flow retransmit send window under flow_v2 (from config, clamped to rtx_cap_bytes_).
         size_t                                                                      rtx_cap_bytes_ = (size_t)PPP_MUX_RELIABILITY_RTX_BYTES;   ///< Retransmit send window in unacked bytes (from config); the buffer itself fails only at window * PPP_MUX_RTX_HARD_FACTOR.
         uint32_t                                                                    rtx_max_attempts_ = (uint32_t)PPP_MUX_RELIABILITY_RTX_MAX_ATTEMPTS; ///< Per-frame retransmit attempt cap (from config).
+        uint64_t                                                                    rtx_fail_grace_ms_ = (uint64_t)PPP_MUX_RELIABILITY_RTX_FAIL_GRACE_MS; ///< A frame that spent its attempt budget stays unacknowledged this long before its flow is failed.
+        uint64_t                                                                    rtx_fail_margin_ms_ = (uint64_t)PPP_MUX_RELIABILITY_RTX_FAIL_MARGIN_MS; ///< The receiver's gap timeout outlasts the sender's fail deadline by this much.
+        uint64_t                                                                    rtx_exhausted_backoff_ms_ = (uint64_t)PPP_MUX_RELIABILITY_RTX_EXHAUSTED_BACKOFF_MS; ///< Re-send spacing once the attempt budget is spent.
         uint64_t                                                                    ack_delay_ms_ = (uint64_t)PPP_MUX_RELIABILITY_ACK_DELAY;  ///< Delayed-ACK wait in ms (from config).
         uint64_t                                                                    reliability_gap_timeout_ms_ = (uint64_t)PPP_MUX_RELIABILITY_GAP_TIMEOUT; ///< Gap timeout when reliability is active (from config).
         int                                                                         fec_group_k_ = PPP_MUX_FEC_GROUP;       ///< Data frames per FEC parity group (from config).
@@ -929,6 +994,7 @@ namespace vmux {
 
         ppp::app::mux::MuxRetransmitBuffer                                          rtx_;               ///< Sender-side retransmit buffer (strand-affine).
         vmux::unordered_map<uint32_t, ppp::app::mux::MuxAckTracker>                 ack_trackers_;      ///< Received-sequence trackers; cid 0 = compat global space (strand-affine).
+        vmux_closed_flow_map                                                        closed_flows_;      ///< Recently finished flows, so a retransmitted FIN is acknowledged again (strand-affine).
         uint32_t                                                                    ack_pending_count_ = 0;      ///< Reliable frames received since the last emitted ACK.
         uint64_t                                                                    ack_first_pending_tick_ = 0; ///< Tick the oldest un-ACKed frame arrived (delayed-ACK base).
         uint64_t                                                                    ack_last_sent_tick_ = 0;    ///< Tick the last ACK frame was emitted (suppresses redundant immediate ACKs).
@@ -938,6 +1004,11 @@ namespace vmux {
 
         ppp::app::mux::MuxFecEncoder                                                fec_encoder_;       ///< Send-side running parity group (strand-affine).
         vmux::list<fec_rx_group>                                                    fec_groups_;        ///< Receive-side pending parity groups (strand-affine).
+        /// FEC state spans the tx scheduler threads (fec_note_sent) and the
+        /// strand maintenance tick (fec_flush_group), so both sides need locks;
+        /// "strand-affine" does not hold for the send-side encoder.
+        std::mutex                                                                  fec_encoder_mutex_;  // Guards fec_encoder_ (tx scheduler threads + strand tick).
+        std::recursive_mutex                                                        fec_rx_mutex_;       // Guards fec_frame_cache_/fec_groups_ (rx strands).
         vmux::unordered_map<uint64_t, fec_cached_frame>                             fec_frame_cache_;   ///< Recent received data frames keyed by (cid, seq) (strand-affine).
         vmux::list<uint64_t>                                                        fec_frame_cache_order_; ///< FIFO eviction order for fec_frame_cache_.
         size_t                                                                      fec_frame_cache_bytes_ = 0; ///< Byte total of fec_frame_cache_ (bound enforcement).

@@ -545,11 +545,17 @@ namespace vmux {
             ack_pending_count_ = 0;
             ack_first_pending_tick_ = 0;
             srtt_ms_ = 0;
-            fec_encoder_.Reset(now_tick());
-            fec_groups_.clear();
-            fec_frame_cache_.clear();
-            fec_frame_cache_order_.clear();
-            fec_frame_cache_bytes_ = 0;
+            {
+                std::lock_guard<std::mutex> enc_scope(fec_encoder_mutex_);
+                fec_encoder_.Reset(now_tick());
+            }
+            {
+                std::lock_guard<std::recursive_mutex> rx_scope(fec_rx_mutex_);
+                fec_groups_.clear();
+                fec_frame_cache_.clear();
+                fec_frame_cache_order_.clear();
+                fec_frame_cache_bytes_ = 0;
+            }
             fec_flush_due_ = false;
             break;
         }
@@ -572,6 +578,9 @@ namespace vmux {
 
             IMuxTransportPtr& connection = linklayer->connection;
             if (NULLPTR != connection) {
+                // Same reason as in on_link_exit(): drain the local receive queue
+                // before the socket closes so the peer sees FIN, not RST.
+                drain_carrier_receive(connection);
                 connection->Dispose();
             }
         }
@@ -632,6 +641,34 @@ namespace vmux {
             }
         }
         return live;
+    }
+
+    /**
+     * @brief Drains the carrier's local receive queue before it is closed.
+     *
+     * @details A socket that still holds unread bytes at close() time makes the
+     *          kernel emit RST instead of FIN.  The peer then reports the carrier
+     *          as failed, discards the bytes it had not read yet and tears the
+     *          whole mux session down -- even when the carrier was closing after a
+     *          perfectly normal end of stream.  Draining the unread bytes first
+     *          lets close() emit FIN, so the peer observes a clean EOF.
+     *
+     * @param connection Carrier transport to drain.
+     * @return None.
+     * @note Only bytes this side received and no longer needs are discarded; the
+     *       send direction is untouched.
+     */
+    void vmux_net::drain_carrier_receive(const IMuxTransportPtr& connection) noexcept {
+        if (NULLPTR == connection) {
+            return;
+        }
+        ITransmissionPtr transmission = connection->GetTransmission();
+        if (NULLPTR == transmission) {
+            return;
+        }
+        if (transmission->DrainReceive()) {
+            ppp::telemetry::Count("mux.link.drain_receive", 1);
+        }
     }
 
     bool vmux_net::link_has_byte_credit(const vmux_linklayer_ptr& linklayer, int packet_length) noexcept {
@@ -753,6 +790,11 @@ namespace vmux {
         remove_linklayer(linklayer);
         rx_forget_paused_link(linklayer);
         if (NULLPTR != linklayer && NULLPTR != linklayer->connection) {
+            // Drain the receive queue first: a carrier that closes with
+            // unread bytes queued makes the kernel emit RST, and the peer then
+            // treats a normal end of stream as a failure and tears the whole
+            // session down.
+            drain_carrier_receive(linklayer->connection);
             linklayer->connection->Dispose();
         }
 
@@ -1551,8 +1593,17 @@ namespace vmux {
         }
         else {
             // Stale/duplicate (already delivered): with reliability negotiated
-            // this is an expected retransmit duplicate — drop it silently.
+            // this is an expected retransmit duplicate. The peer retransmits
+            // precisely because it has NOT seen our acknowledgement for that
+            // frame -- the ACK was lost, or it was queued behind bulk data on
+            // a congested carrier and arrived too late. Answering the
+            // duplicate is what makes that recoverable: without it the peer
+            // keeps the frame in its retransmit buffer, retransmits it until
+            // its attempt budget runs out, and then resets the flow -- killing
+            // every unrelated transfer in flight.
             if (reliability_on_) {
+                ppp::telemetry::Count("mux.rx.compat.reack", 1);
+                reack_delivered(0, seq, now);
                 active(now);
                 linklayer_update(linklayer);
                 return true;
@@ -1786,8 +1837,23 @@ namespace vmux {
      */
     void vmux_net::maybe_release_flow(uint32_t connection_id, flow_rx_context& fx) noexcept {
         if (fx.fin_seen_ && fx.flow_reorder_.empty()) {
+            // Remember the last delivered DSN before the context is gone: the
+            // peer retransmits its FIN until the acknowledgement arrives, and
+            // that acknowledgement can be lost. The retransmitted FIN must be
+            // acknowledged again, not treated as the first frame of a new flow.
+            remember_closed_flow(connection_id,
+                fx.flow_rx_next_ > 0 ? fx.flow_rx_next_ - 1 : 0, now_tick());
             flows_.erase(connection_id);
-            tx_flow_seq_.erase(connection_id);
+            // The send-side DSN counter is NOT erased here. The two directions
+            // of a flow have independent DSN spaces but share the connection
+            // id, and the receive side finishing does not mean the send side
+            // is done: the peer half-closed, we may still have a whole
+            // response to send. Erasing tx_flow_seq_ here restarts our DSN
+            // numbering at one, so the frames we send afterwards collide with
+            // the frames we already sent -- the peer sees them as duplicates
+            // and drops them, including our FIN, which then never gets
+            // acknowledged and burns its retransmit budget. The counter lives
+            // as long as the socket does (release_connection erases it).
             release_flow_reliability_state(connection_id);
         }
     }
@@ -2031,6 +2097,51 @@ namespace vmux {
         uint32_t cid = ntohl(h->connection_id);
         uint32_t seq = ntohl(h->seq);
 
+        // A flow whose FIN was already delivered can still be retransmitted by
+        // the peer: the acknowledgement of that FIN can be lost. Answer it with
+        // another acknowledgement instead of re-creating a flow context -- a new
+        // context would restart the DSN frontier at one, and the retransmitted
+        // frame would then sit in the reorder buffer forever, unanswered,
+        // until the peer's attempt budget runs out and it resets the flow.
+        {
+            const auto closed = closed_flows_.find(cid);
+            if (closed != closed_flows_.end()) {
+                if (now >= closed->second.tick &&
+                    (now - closed->second.tick) > (uint64_t)PPP_MUX_CLOSED_FLOW_LIFETIME_MS) {
+                    // Too old to be a retransmission: the connection id may
+                    // have been reused by now.
+                    closed_flows_.erase(closed);
+                }
+                else {
+                    if (seq <= closed->second.last_dsn) {
+                        ppp::telemetry::Count("mux.rx.closed_flow.reack", 1);
+                        // Acknowledge with the flow's real delivery frontier,
+                        // not with the sequence that happened to be
+                        // retransmitted: the tracker for this flow is gone, so
+                        // the frontier is the only thing that can release the
+                        // peer's whole retained set. Answering with the
+                        // retransmitted sequence alone would leave the later
+                        // frames of the flow retained on the peer side, which
+                        // then burns its attempt budget.
+                        acknowledge_closed_flow(cid, closed->second.last_dsn, now);
+                    }
+                    else {
+                        // Beyond the last delivered DSN of a closed flow: not
+                        // a retransmission. Drop it WITHOUT acknowledging, so
+                        // the peer keeps its copy of data that was never taken
+                        // here.
+                        ppp::telemetry::Count("mux.rx.closed_flow.drop", 1);
+                        // ... but tell the peer the flow is gone, so it stops
+                        // retransmitting into the void.
+                        refuse_flow(cid);
+                    }
+                    active(now);
+                    linklayer_update(linklayer);
+                    return true;
+                }
+            }
+        }
+
         flow_rx_context* fxp = try_get_or_create_flow(cid);
         if (NULLPTR == fxp) {
             active(now);
@@ -2196,7 +2307,15 @@ namespace vmux {
             return true;
         }
         else {
-            // Stale/duplicate (before flow_rx_next_): drop, not an error.
+            // Stale/duplicate (before flow_rx_next_): the frame was already
+            // delivered, so it is not an error. The peer is retransmitting it
+            // because our acknowledgement was lost or delayed; answer again
+            // so it can release its copy instead of burning its attempt
+            // budget and resetting the flow.
+            if (reliability_on_) {
+                ppp::telemetry::Count("mux.rx.flow.reack", 1);
+                reack_delivered(cid, seq, now);
+            }
             active(now);
             return true;
         }
@@ -2213,10 +2332,11 @@ namespace vmux {
         }
 
         // With reliability negotiated, retransmission fills gaps first; use the
-        // wider reliability gap timeout as the final backstop.
-        const uint64_t gap_timeout = (reliability_on_ && reliability_gap_timeout_ms_ > 0)
-            ? reliability_gap_timeout_ms_
-            : flow_reorder_timeout_;
+        // wider reliability gap timeout as the final backstop. The timeout also
+        // has to outlast the peer's whole retransmit window: a receiver that
+        // gives up while the sender is still legitimately retrying tears the
+        // direction down and nullifies the reliability layer.
+        const uint64_t gap_timeout = effective_gap_timeout();
 
         // Collect first: fail_flow erases from flows_ while we iterate.
         ppp::vector<uint32_t> expired;
@@ -2247,13 +2367,7 @@ namespace vmux {
             return;
         }
 
-        uint64_t timeout = flow_reorder_timeout_;
-        if (timeout == 0) {
-            timeout = (uint64_t)PPP_MUX_FLOW_REORDER_TIMEOUT;
-        }
-        if (reliability_on_ && reliability_gap_timeout_ms_ > 0) {
-            timeout = reliability_gap_timeout_ms_;
-        }
+        const uint64_t timeout = effective_gap_timeout();
         if ((now - rx_gap_oldest_tick_) <= timeout) {
             return;
         }
@@ -2310,6 +2424,7 @@ namespace vmux {
             publish_runtime_snapshot_locked();
         }
 
+        fprintf(stderr, "[FEC-DBG] latch reliability=%d fec=%d\n", reliability_on_ ? 1 : 0, fec_on_ ? 1 : 0);
         ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "mux", "reliability=%d fec=%d pto=%d fast=%d",
             reliability_on_ ? 1 : 0,
             fec_on_ ? 1 : 0,
@@ -2358,6 +2473,7 @@ namespace vmux {
             return; // Bound tracker growth from forged connection ids.
         }
         ack_trackers_[key_cid].Add(seq, (size_t)PPP_MUX_ACK_MAX_RANGES);
+        ack_trackers_[key_cid].MarkPending();
         if (ack_pending_count_ == 0) {
             ack_first_pending_tick_ = now;
         }
@@ -2366,69 +2482,142 @@ namespace vmux {
     }
 
     void vmux_net::maybe_send_ack(uint64_t now, bool force) noexcept {
-        if (!reliability_on_ || !base_.established_ || ack_pending_count_ == 0) {
+        if (!reliability_on_ || !base_.established_) {
+            return;
+        }
+        // A FORCED acknowledgement is sent even when nothing is pending. The
+        // pending counter only tracks frames we have just delivered; it says
+        // nothing about whether the peer still needs an answer. The peer
+        // retransmits a frame precisely because it has NOT seen our
+        // acknowledgement for it, and that answer must not wait for the
+        // delayed-ACK window: the peer is burning its attempt budget while
+        // we hold the answer back.
+        if (!force && ack_pending_count_ == 0) {
             return;
         }
         if (!force && ack_pending_count_ < 2 && (now - ack_first_pending_tick_) < ack_delay_ms_) {
             return;
         }
 
-        // ACK coalescing: if we just sent an ACK within the last half delay window,
-        // suppress this one to avoid redundant ACK bursts under high frame rates.
-        // The pending sequences are already accumulated in ack_trackers_ and will be
-        // included in the next emission, so no data is lost.
+        // ACK coalescing: an acknowledgement sent less than half a delay
+        // window ago already told the peer about everything that was pending
+        // then. Another one that soon only repeats it, so it is merged into
+        // the next acknowledgement instead of spending a control-queue slot
+        // and a carrier frame. The pending spaces stay pending and the
+        // reliability timer flushes them on its next tick, so nothing is lost.
+        //
+        // A FORCED acknowledgement is never suppressed: it answers a
+        // retransmission, and the peer is waiting for that answer.
         if (!force && ack_last_sent_tick_ > 0 &&
             (now - ack_last_sent_tick_) < std::max<uint64_t>(ack_delay_ms_ / 2, 1)) {
             return;
         }
 
-        ppp::app::mux::MuxAckBlock blocks[PPP_MUX_ACK_MAX_BLOCKS];
-        size_t block_count = 0;
-        for (const std::pair<const uint32_t, ppp::app::mux::MuxAckTracker>& kv : ack_trackers_) {
-            if (block_count >= (size_t)PPP_MUX_ACK_MAX_BLOCKS) {
-                break; // Remaining sequence spaces are carried by the next ACK.
-            }
-            if (kv.second.empty()) {
+        // Collect the sequence spaces that gained a sequence since the last
+        // acknowledgement was sent. Only those are encoded: a tracker keeps
+        // its delivered set for the lifetime of the space, so a session with
+        // more logical flows than the per-frame block cap would always report
+        // the same subset, and the remaining flows would never be
+        // acknowledged at all -- their frames would sit in the peer's
+        // retransmit buffer until it declared them unrecoverable.
+        //
+        // The state is COPIED, not referenced: posting a frame can add a
+        // sequence space, which rehashes the map and would invalidate a
+        // pointer into it.
+        struct pending_space {
+            uint32_t                         connection_id = 0;
+            uint32_t                         largest = 0;
+            std::vector<ppp::app::mux::MuxAckRange> ranges;
+        };
+        std::vector<pending_space> pending_spaces;
+        for (std::pair<const uint32_t, ppp::app::mux::MuxAckTracker>& kv : ack_trackers_) {
+            if (kv.second.empty() || !kv.second.pending()) {
                 continue;
             }
-
-            ppp::app::mux::MuxAckBlock& block = blocks[block_count++];
-            block.connection_id = kv.first;
-            block.largest = kv.second.largest();
-            block.ranges = kv.second.ranges();
+            pending_space space;
+            space.connection_id = kv.first;
+            space.largest = kv.second.largest();
+            space.ranges = kv.second.ranges();
+            pending_spaces.push_back(std::move(space));
         }
-        if (block_count == 0) {
+        if (pending_spaces.empty()) {
             ack_pending_count_ = 0;
             return;
         }
 
-        const size_t payload_cap = ppp::app::mux::MuxAckFrameMaxSize(
-            (size_t)PPP_MUX_ACK_MAX_BLOCKS, (size_t)PPP_MUX_ACK_MAX_RANGES);
-        std::shared_ptr<Byte> packet = make_byte_array((int)(sizeof(vmux_hdr) + payload_cap));
-        if (NULLPTR == packet) {
+        const size_t max_blocks = (size_t)PPP_MUX_ACK_MAX_BLOCKS;
+        const size_t max_ranges = (size_t)PPP_MUX_ACK_MAX_RANGES;
+        const size_t payload_cap = ppp::app::mux::MuxAckFrameMaxSize(max_blocks, max_ranges);
+
+        // More spaces than one frame can carry: send as many frames as it
+        // takes, so every space with new data is reported.
+        size_t unsent = 0;
+        for (size_t offset = 0; offset < pending_spaces.size(); offset += max_blocks) {
+            ppp::app::mux::MuxAckBlock blocks[PPP_MUX_ACK_MAX_BLOCKS];
+            size_t block_count = 0;
+            for (size_t i = offset; i < pending_spaces.size() && block_count < max_blocks; ++i) {
+                ppp::app::mux::MuxAckBlock& block = blocks[block_count++];
+                block.connection_id = pending_spaces[i].connection_id;
+                block.largest = pending_spaces[i].largest;
+                block.ranges = pending_spaces[i].ranges;
+            }
+
+            std::shared_ptr<Byte> packet = make_byte_array((int)(sizeof(vmux_hdr) + payload_cap));
+            if (NULLPTR == packet) {
+                return;
+            }
+
+            const size_t payload_len = ppp::app::mux::EncodeMuxAckFrame(
+                blocks, block_count, packet.get() + sizeof(vmux_hdr), payload_cap, max_ranges);
+            if (payload_len == 0) {
+                return;
+            }
+
+            vmux_hdr* h = (vmux_hdr*)packet.get();
+            h->cmd = cmd_ack;
+            h->connection_id = htonl(0);
+            // Best-effort: ACK frames are periodic and cumulative, so a queueing
+            // failure must not tear the session down (post() would close_exec).
+            PostInternalAsynchronousCallback null_ac;
+            // Stamp the attempt even on failure so a stuck queue cannot make every
+            // inbound frame rebuild and retry the full ACK.
+            ack_last_sent_tick_ = now;
+            if (post_internal(packet, (int)(sizeof(vmux_hdr) + payload_len), false, null_ac)) {
+                ppp::telemetry::Count("mux.ack.send", 1);
+                // The spaces carried by this frame are reported now; the next
+                // acknowledgement only needs the ones that gain a sequence
+                // after this point.
+                for (size_t i = offset; i < offset + block_count && i < pending_spaces.size(); ++i) {
+                    const auto it = ack_trackers_.find(pending_spaces[i].connection_id);
+                    if (it != ack_trackers_.end()) {
+                        it->second.ClearPending();
+                    }
+                }
+            }
+            else {
+                // The frame could not be queued: the spaces it carried still
+                // need an answer, so they stay pending.
+                unsent += block_count;
+            }
+        }
+        ack_pending_count_ = (uint32_t)unsent;
+    }
+
+    void vmux_net::reack_delivered(uint32_t connection_id, uint32_t seq, uint64_t now) noexcept {
+        if (!reliability_on_) {
             return;
         }
 
-        const size_t payload_len = ppp::app::mux::EncodeMuxAckFrame(
-            blocks, block_count, packet.get() + sizeof(vmux_hdr), payload_cap, (size_t)PPP_MUX_ACK_MAX_RANGES);
-        if (payload_len == 0) {
-            return;
-        }
-
-        vmux_hdr* h = (vmux_hdr*)packet.get();
-        h->cmd = cmd_ack;
-        h->connection_id = htonl(0);
-
-        // Best-effort: ACK frames are periodic and cumulative, so a queueing
-        // failure must not tear the session down (post() would close_exec).
-        PostInternalAsynchronousCallback null_ac;
-        // Stamp the attempt even on failure so a stuck queue cannot make every
-        // inbound frame rebuild and retry the full ACK.
-        ack_last_sent_tick_ = now;
-        if (post_internal(packet, (int)(sizeof(vmux_hdr) + payload_len), false, null_ac)) {
-            ack_pending_count_ = 0;
-            ppp::telemetry::Count("mux.ack.send", 1);
-        }
+        const uint32_t key_cid = (ordering_mode_ == ordering_compat) ? 0u : connection_id;
+        // The sequence is already part of the tracker's delivered set; adding
+        // it again is idempotent and keeps the cumulative frontier correct.
+        ack_trackers_[key_cid].Add(seq, (size_t)PPP_MUX_ACK_MAX_RANGES);
+        ack_trackers_[key_cid].MarkPending();
+        ppp::telemetry::Count("mux.ack.reack", 1);
+        // The peer is waiting for exactly this answer, so it must not wait for
+        // the delayed-ACK window.
+        ack_pending_count_++;
+        maybe_send_ack(now, true);
     }
 
     void vmux_net::packet_input_ack(Byte* buffer, int buffer_size, uint64_t now) noexcept {
@@ -2534,7 +2723,7 @@ namespace vmux {
         }
 
         const uint64_t key = ppp::app::mux::MuxRetransmitBuffer::Key(key_cid, ntohl(h->seq));
-        if (NULLPTR != rtx_.Find(key)) {
+        if (rtx_.Contains(key)) {
             return 0; // A retransmission, not a first send.
         }
         return (size_t)packet_length;
@@ -2645,8 +2834,11 @@ namespace vmux {
         size_t burst = (size_t)PPP_MUX_RELIABILITY_RXT_BURST;
         std::vector<uint64_t> leftover;
         for (uint64_t key : rtx_pending_) {
-            ppp::app::mux::MuxRtxEntry* entry = rtx_.Find(key);
-            if (NULLPTR == entry) {
+            // Snapshot, not Find(): the entry can be erased concurrently by
+            // the ACK receive path while this strand walk is in flight (see
+            // fail_exhausted_frames for the production crash this caused).
+            ppp::app::mux::MuxRtxSnapshot snap;
+            if (!rtx_.Snapshot(key, snap)) {
                 ppp::telemetry::Count("mux.rtx.spurious", 1);
                 continue; // ACKed/released since it was scheduled.
             }
@@ -2654,33 +2846,37 @@ namespace vmux {
                 leftover.emplace_back(key);
                 continue;
             }
-            if (entry->last_sent_tick == now && entry->last_link_id != 0) {
+            if (snap.last_sent_tick == now && snap.last_link_id != 0) {
                 continue; // Already (re)sent this turn (duplicate schedule); orphaned re-injections always go.
             }
-            if (entry->attempts >= rtx_max_attempts_) {
-                // Unrecoverable frame: degrade exactly like an unrecovered gap.
-                ppp::telemetry::Count("mux.rtx.exhausted", 1);
-                const uint32_t cid = ppp::app::mux::MuxRetransmitBuffer::KeyCid(key);
-                if (ordering_mode_ == ordering_flow_v2) {
-                    fail_flow(cid, "rtx_exhausted");
+            if (snap.attempts >= rtx_max_attempts_) {
+                // The attempt budget is spent, but the frame is not dead yet:
+                // it is kept alive until the fail deadline and re-sent on a
+                // relaxed cadence, so the peer keeps seeing the hole and the
+                // carrier keeps getting a chance to drain. Failing the flow on
+                // the attempt count alone kills a connection the carrier was
+                // about to deliver, and tearing the whole session down kills
+                // every unrelated transfer with it.
+                //
+                // The fail itself happens in fail_exhausted_frames(), outside
+                // this send path.
+                if ((now - snap.last_sent_tick) < rtx_exhausted_backoff_ms_) {
+                    leftover.emplace_back(key);
                     continue;
                 }
-
-                close_exec();
-                return;
             }
 
             // Pick any free link with byte credit; retransmissions keep the
             // ORIGINAL sequence number so the receiver deduplicates them.
             // A retransmission on a draining/dead carrier would just be lost
             // again and waste the attempt: pick a listed, schedulable one.
-            vmux_linklayer_ptr chosen = tx_link_pick(entry->length);
+            vmux_linklayer_ptr chosen = tx_link_pick(snap.length);
             if (NULLPTR == chosen || !chosen->schedulable()) {
                 leftover.emplace_back(key); // No credit right now; a completion re-drives us.
                 continue;
             }
 
-            if (!underlyin_sent(chosen, entry->buffer, entry->length, tx_completion_ptr())) {
+            if (!underlyin_sent(chosen, snap.buffer, snap.length, tx_completion_ptr())) {
                 tx_link_withdraw(chosen); // the refusing carrier is going away
                 leftover.emplace_back(key);
                 continue;
@@ -2694,6 +2890,191 @@ namespace vmux {
             --burst;
         }
         rtx_pending_.swap(leftover);
+    }
+
+    uint64_t vmux_net::rtx_fail_after_ms() const noexcept {
+        // The sender's fail deadline: the attempt budget has to be spent
+        // first (which already takes at least the full backoff window), and
+        // the grace floor keeps a congested carrier from being declared dead
+        // while it is still making progress.
+        const uint64_t budget = ppp::app::mux::MuxRetransmitBuffer::TotalBackoffWindow(
+            current_pto(), rtx_max_attempts_, (uint64_t)PPP_MUX_RELIABILITY_PTO_MAX);
+        return (rtx_fail_grace_ms_ > budget) ? rtx_fail_grace_ms_ : budget;
+    }
+
+    uint64_t vmux_net::effective_gap_timeout() const noexcept {
+        uint64_t timeout = flow_reorder_timeout_;
+        if (timeout == 0) {
+            timeout = (uint64_t)PPP_MUX_FLOW_REORDER_TIMEOUT;
+        }
+        if (!reliability_on_) {
+            // Without the reliability sub-protocol the peer does not
+            // retransmit at all, so there is no retransmit window to wait
+            // for: the configured timeout stands. Raising it here would
+            // stretch every gap to tens of seconds for no reason.
+            return timeout;
+        }
+        if (reliability_gap_timeout_ms_ > 0) {
+            timeout = reliability_gap_timeout_ms_;
+        }
+
+        // The peer keeps retrying until its fail deadline, so the receiver must
+        // outlast that deadline: otherwise the receiver evicts a flow the
+        // sender is still legitimately retrying, and the two sides race. The
+        // sender failing its own flow is the clean outcome, so the receiver
+        // gets a margin on top of the sender's deadline.
+        const uint64_t peer_window = rtx_fail_after_ms() + rtx_fail_margin_ms_;
+        if (peer_window > timeout) {
+            timeout = peer_window;
+            const uint64_t ceiling = (uint64_t)PPP_MUX_RELIABILITY_GAP_TIMEOUT_MAX;
+            if (timeout > ceiling) {
+                timeout = ceiling;
+            }
+        }
+        return timeout;
+    }
+
+    void vmux_net::fail_exhausted_frames(uint64_t now) noexcept {
+        std::vector<std::uint64_t> exhausted;
+        rtx_.CollectExhausted(now, rtx_max_attempts_, rtx_fail_after_ms(), exhausted);
+        for (const std::uint64_t key : exhausted) {
+            // Snapshot, not Find(): the retransmit state is mutated from the
+            // ACK receive path and the TX send path on other threads, so a raw
+            // entry pointer can be freed between Find() and the reads below
+            // (the production SIGSEGV was exactly that freed-entry read).
+            // The snapshot retains the frame bytes via shared_ptr, so the
+            // compat branch below stays valid even if the entry is erased
+            // concurrently.
+            ppp::app::mux::MuxRtxSnapshot snap;
+            if (!rtx_.Snapshot(key, snap)) {
+                continue; // Already released by an ACK or a flow reset.
+            }
+            const uint32_t cid = ppp::app::mux::MuxRetransmitBuffer::KeyCid(key);
+            const uint32_t attempts = snap.attempts;
+            const uint64_t age = (now >= snap.first_sent_tick) ? (now - snap.first_sent_tick) : 0;
+            ppp::telemetry::Count("mux.rtx.exhausted", 1);
+            ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "mux",
+                "rtx exhausted: cid=%u seq=%u attempts=%u age=%llums; failing that connection only",
+                (unsigned)cid,
+                (unsigned)(key & 0xFFFFFFFFu),
+                (unsigned)attempts,
+                (unsigned long long)age);
+            if (ordering_mode_ == ordering_flow_v2) {
+                fail_flow(cid, "rtx_exhausted");
+                continue;
+            }
+
+            // compat: the retransmit space is session-global, so the key
+            // carries no connection id -- the frame header does.
+            //
+            // Tearing the whole session down over ONE unrecoverable frame is
+            // what turns a single lost acknowledgement into a dead tunnel:
+            // every unrelated transfer in the session dies with it, including
+            // a gigabyte-scale download in flight. Fail only the logical
+            // connection that owns the frame, drop the frame (it can never be
+            // acknowledged, and keeping it would hold the session's send
+            // budget hostage) and keep the session alive.
+            {
+                uint32_t frame_cid = 0;
+                if (snap.length >= (int)sizeof(vmux_hdr) && NULLPTR != snap.buffer) {
+                    const vmux_hdr* fh = (const vmux_hdr*)snap.buffer.get();
+                    frame_cid = ntohl(fh->connection_id);
+                }
+                rtx_.Erase(key);
+                vmux_skt_ptr skt = get_connection(frame_cid);
+                if (NULLPTR != skt) {
+                    // Suppress the outbound FIN: post() would consume a global
+                    // sequence number and, on failure, call close_exec() --
+                    // killing the session for a single-connection failure.
+                    skt->status_.fin_ = true;
+                    skt->close();
+                }
+                ppp::telemetry::Count("mux.rtx.exhausted.connection", 1);
+            }
+        }
+    }
+
+    void vmux_net::remember_closed_flow(uint32_t connection_id, uint32_t last_dsn, uint64_t now) noexcept {
+        if (connection_id == 0) {
+            return;
+        }
+
+        closed_flow_record record;
+        record.last_dsn = last_dsn;
+        record.tick = now;
+
+        const auto it = closed_flows_.find(connection_id);
+        if (it != closed_flows_.end()) {
+            it->second = record;
+            return;
+        }
+
+        // Bounded: evict the oldest entry when the table is full.
+        const size_t cap = (size_t)PPP_MUX_FLOW_MAX_CONTEXTS;
+        if (closed_flows_.size() >= cap) {
+            uint32_t oldest_cid = 0;
+            uint64_t oldest_tick = 0;
+            for (const auto& kv : closed_flows_) {
+                if (oldest_tick == 0 || kv.second.tick < oldest_tick) {
+                    oldest_tick = kv.second.tick;
+                    oldest_cid = kv.first;
+                }
+            }
+            if (oldest_cid != 0) {
+                closed_flows_.erase(oldest_cid);
+            }
+        }
+        closed_flows_.emplace(connection_id, record);
+    }
+
+    void vmux_net::remember_closed_flow_from_context(uint32_t connection_id) noexcept {
+        const auto it = flows_.find(connection_id);
+        if (it == flows_.end()) {
+            // No receive context: either the flow never got one here, or the
+            // FIN path already recorded it and erased the context in the same
+            // step. Nothing to add, and nothing to overwrite.
+            return;
+        }
+
+        const flow_rx_context& fx = it->second;
+        remember_closed_flow(connection_id,
+            fx.flow_rx_next_ > 0 ? fx.flow_rx_next_ - 1 : 0, now_tick());
+    }
+
+    void vmux_net::acknowledge_closed_flow(uint32_t connection_id, uint32_t seq, uint64_t now) noexcept {
+        note_ack_pending(connection_id, seq, now);
+        // Force the acknowledgement out before the tracker is dropped again: a
+        // deferred ACK would be thrown away with the tracker.
+        maybe_send_ack(now, true);
+        // The tracker is dropped only when its acknowledgement actually went
+        // out: a queued-but-unsent acknowledgement would be dropped together
+        // with the tracker and never retried, so the peer would keep
+        // retransmitting frames we already delivered.
+        {
+            const auto it = ack_trackers_.find(connection_id);
+            if (it != ack_trackers_.end() && !it->second.pending()) {
+                ack_trackers_.erase(it);
+            }
+        }
+    }
+
+    void vmux_net::refuse_flow(uint32_t connection_id) noexcept {
+        if (connection_id == 0) {
+            return; // zero is reserved for "no connection"; there is nothing to refuse
+        }
+        const Byte err = 'N'; // no such flow
+        ppp::telemetry::Count("mux.rx.flow.refused", 1);
+        // Best-effort: the refusal is a notification, not a guarantee. The
+        // control queue has a hard cap, and a refusal that does not fit must
+        // not tear the session down -- post() reports that refusal as
+        // backpressure and keeps the session running, and the peer keeps
+        // retransmitting until its own budget runs out, exactly as it did
+        // before the refusal existed.
+        if (!post(cmd_syn_ok, &err, 1, connection_id)) {
+            // The refusal could not be queued: the peer will keep
+            // retransmitting this flow until its own budget runs out.
+            ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::RuntimeTaskPostFailed);
+        }
     }
 
     uint64_t vmux_net::current_pto() const noexcept {
@@ -2745,7 +3126,9 @@ namespace vmux {
 
             if (rtx_pto_on_) {
                 const size_t before = rtx_pending_.size();
-                rtx_.CollectExpired(now, current_pto(), (uint64_t)PPP_MUX_RELIABILITY_PTO_MAX, (size_t)PPP_MUX_RELIABILITY_RXT_BURST, rtx_pending_);
+                rtx_.CollectExpired(now, current_pto(), (uint64_t)PPP_MUX_RELIABILITY_PTO_MAX,
+                    (size_t)PPP_MUX_RELIABILITY_RXT_BURST, rtx_pending_,
+                    rtx_max_attempts_, rtx_exhausted_backoff_ms_);
                 if (rtx_pending_.size() > before) {
                     ppp::telemetry::Count("mux.rtx.pto", 1);
                 }
@@ -2755,6 +3138,11 @@ namespace vmux {
                 retransmit_pending(now);
             }
 
+            // Frames that spent the attempt budget AND aged past the fail
+            // deadline: their flow is dead now. The teardown is deferred to
+            // here so it never runs inside the send path.
+            fail_exhausted_frames(now);
+
             // Send-window backstop: flows parked on the retransmit window are
             // normally resumed by the ACK that frees bytes; bytes freed by a
             // flow reset (EraseCid) have no ACK, so retry here. Still-full
@@ -2763,8 +3151,13 @@ namespace vmux {
                 process_tx_all_packets();
             }
 
-            if (fec_on_ && fec_encoder_.count() > 0 &&
-                (fec_flush_due_ || (now - fec_encoder_.first_add_tick()) >= fec_flush_ms_)) {
+            bool flush_needed = false;
+            {
+                std::lock_guard<std::mutex> scope(fec_encoder_mutex_);
+                flush_needed = fec_on_ && fec_encoder_.count() > 0 &&
+                    (fec_flush_due_ || (now - fec_encoder_.first_add_tick()) >= fec_flush_ms_);
+            }
+            if (flush_needed) {
                 fec_flush_due_ = false;
                 fec_flush_group();
             }
@@ -2792,12 +3185,41 @@ namespace vmux {
         reliability_tick(); // Arms the wait chain; work is a no-op pre-establishment.
     }
 
-    void vmux_net::release_flow_reliability_state(uint32_t connection_id) noexcept {
+    void vmux_net::release_flow_reliability_state(uint32_t connection_id, bool keep_frames) noexcept {
         if (ordering_mode_ == ordering_flow_v2) {
-            rtx_.EraseCid(connection_id);
-            ack_trackers_.erase(connection_id);
+            if (!keep_frames) {
+                rtx_.EraseCid(connection_id);
+            }
+            // The tracker for this cid may still hold acknowledgements that
+            // were QUEUED but never flushed: the delayed-ACK window is short
+            // (10ms) and this runs in the very tick that delivered the frame.
+            // Erasing the tracker now throws those acknowledgements away -- the
+            // peer never learns that the frames were delivered, keeps
+            // retransmitting them until its attempt budget runs out, and then
+            // resets the flow. The lost ACK stream takes the whole transfer
+            // with it, because the peer's remaining frames are never
+            // acknowledged either.
+            //
+            // Flush first, erase second. The recorded DSNs were DELIVERED (flow
+            // v2 acknowledges on delivery, never on arrival), so telling the
+            // peer about them is correct even when the flow is being failed.
+            if (!ack_trackers_.empty()) {
+                maybe_send_ack(now_tick(), true);
+            }
+            // Erase the tracker only when its acknowledgement actually went
+            // out: a queued-but-unsent acknowledgement would be dropped
+            // together with the tracker and never retried, so the peer would
+            // keep retransmitting frames we already delivered. A tracker that
+            // is still pending stays in the map and the periodic
+            // acknowledgement carries it.
+            {
+                const auto it = ack_trackers_.find(connection_id);
+                if (it != ack_trackers_.end() && !it->second.pending()) {
+                    ack_trackers_.erase(it);
+                }
+            }
         }
-        if (!fec_on_) {
+        if (!fec_on_ || keep_frames) {
             return;
         }
 
@@ -2844,6 +3266,7 @@ namespace vmux {
             return; // Parity covers reliable data frames only.
         }
 
+        std::lock_guard<std::mutex> scope(fec_encoder_mutex_);
         if (fec_encoder_.count() == 0) {
             fec_encoder_.Reset(now);
         }
@@ -2856,44 +3279,86 @@ namespace vmux {
     }
 
     void vmux_net::fec_flush_group() noexcept {
+
+        // Single lock domain: the group snapshot (Build), the reset, and the
+
+        // entry check are atomic against concurrent fec_note_sent Add()s.
+
+        // post_internal runs AFTER the lock is released: its synchronous
+
+        // tx drain (tx_send_on -> underlyin_sent -> fec_note_sent) would
+
+        // re-enter this same non-recursive mutex and self-deadlock.
+
+        std::lock_guard<std::mutex> scope(fec_encoder_mutex_);
+
         if (fec_encoder_.count() == 0) {
+
             return;
+
         }
 
+        if (!fec_on_ || !base_.established_) {
+
+            return;
+
+        }
+
+
+
         const uint64_t now = now_tick();
-        do {
-            if (!fec_on_ || !base_.established_) {
-                break;
-            }
 
-            const int payload_cap = (int)fec_encoder_.MaxPayloadSize();
-            std::shared_ptr<Byte> packet = make_byte_array((int)sizeof(vmux_hdr) + payload_cap);
-            if (NULLPTR == packet) {
-                break;
-            }
+        const int payload_cap = (int)fec_encoder_.MaxPayloadSize();
 
-            const int payload_len = fec_encoder_.Build(packet.get() + sizeof(vmux_hdr), payload_cap);
-            if (payload_len <= 0) {
-                break;
-            }
+        std::shared_ptr<Byte> packet = make_byte_array((int)sizeof(vmux_hdr) + payload_cap);
 
-            vmux_hdr* h = (vmux_hdr*)packet.get();
-            h->cmd = cmd_fec;
-            h->connection_id = htonl(0);
+        if (NULLPTR == packet) {
 
-            PostInternalAsynchronousCallback null_ac;
-            if (post_internal(packet, (int)sizeof(vmux_hdr) + payload_len, false, null_ac)) {
-                ppp::telemetry::Count("mux.fec.send", 1);
-            }
-        } while (false);
+            return;
+
+        }
+
+
+
+        const int payload_len = fec_encoder_.Build(packet.get() + sizeof(vmux_hdr), payload_cap);
+
+        if (payload_len <= 0) {
+
+            return;
+
+        }
+
+
 
         fec_encoder_.Reset(now);
+
+
+
+        vmux_hdr* h = (vmux_hdr*)packet.get();
+
+        h->cmd = cmd_fec;
+
+        h->connection_id = htonl(0);
+
+
+
+        PostInternalAsynchronousCallback null_ac;
+
+        if (post_internal(packet, (int)sizeof(vmux_hdr) + payload_len, false, null_ac)) {
+
+            ppp::telemetry::Count("mux.fec.send", 1);
+
+        }
+
     }
+
+
 
     void vmux_net::fec_note_received(const vmux_linklayer_ptr& linklayer, uint32_t connection_id, uint32_t seq, const std::shared_ptr<Byte>& buffer, int length, uint64_t now) noexcept {
         if (!fec_on_ || NULLPTR == buffer || length < (int)sizeof(vmux_hdr)) {
             return;
         }
+        std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
 
         // Cache the frame for later single-loss recovery (bounded FIFO).
         const uint64_t key = ppp::app::mux::MuxRetransmitBuffer::Key(connection_id, seq);
@@ -2985,8 +3450,10 @@ namespace vmux {
                             ? packet_input_flow(linklayer, rh, recovered_length, now, recovered)
                             : packet_input_unorder(linklayer, rh, recovered_length, now, recovered);
                         if (!delivered) {
-                            close_exec();
-                            return;
+                            // FEC 恢复帧与正常帧竞速交付同一 DSN：窗口拒绝（重复/
+                            // 乱序竞态）无害——正常帧已承载同一数据，丢弃恢复帧
+                            // 即可；会话重建（close_exec）是过度反应。
+                            ppp::telemetry::Count("mux.fec.recover_stale", 1);
                         }
                     }
                     else {
@@ -3013,6 +3480,7 @@ namespace vmux {
             ppp::telemetry::Count("mux.fec.unexpected", 1);
             return;
         }
+        std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
 
         ppp::app::mux::MuxFecFrameView view;
         const int max_count = std::max(1, fec_group_k_ * 4);
@@ -3165,34 +3633,70 @@ namespace vmux {
                 skt = tail->second;
                 if (skt.get() == refer_pointer) {
                     skts_.erase(tail);
+                    // The socket is gone on this side, so remember the flow
+                    // before its context disappears: the peer keeps
+                    // retransmitting until it hears that the frames were
+                    // taken. Without the record those frames look like frames
+                    // of a flow this side never had, and they are refused as
+                    // unknown instead of acknowledged.
+                    remember_closed_flow_from_context(connection_id);
                     flows_.erase(connection_id);          // drop per-flow receive context (flow v2)
                     tx_flow_seq_.erase(connection_id);    // drop per-flow send DSN counter (flow v2)
-                    release_flow_reliability_state(connection_id); // free RTX/FEC state for this cid
-                    // Drop any remaining TX frames for this cid (DRR fairness state).
-                    auto txit = tx_flows_.find(connection_id);
-                    if (txit != tx_flows_.end()) {
-                        if (tx_data_frames_ >= txit->second.queue.size()) {
-                            tx_data_frames_ -= txit->second.queue.size();
-                        }
-                        else {
-                            tx_data_frames_ = 0;
-                        }
-                        if (txit->second.bytes <= tx_data_bytes_total_) {
-                            tx_data_bytes_total_ -= txit->second.bytes;
-                        }
-                        else {
-                            tx_data_bytes_total_ = 0;
-                        }
-                        if (txit->second.active) {
-                            active_tx_flows_.remove(connection_id);
-                        }
-                        tx_flows_.erase(txit);
-                    }
+                    // The remaining TX frames of this flow are NOT dropped.
+                    //
+                    // Their sequence numbers were spent when they were queued
+                    // (the global sequence in compat, the per-flow DSN in flow
+                    // v2), and the peer is waiting for exactly those numbers.
+                    // Dropping the frames leaves a HOLE in the peer's sequence
+                    // space: the peer delivers in order, so it stops at the hole
+                    // and its gap timeout resets the flow -- a bulk transfer ends
+                    // early even though the data was fine.
+                    //
+                    // The frames drain through the normal path, and the flow's TX
+                    // context disappears by itself once its queue is empty.  The
+                    // retransmit state is kept for the same reason: a queued frame
+                    // that is lost in transit still has to be retransmitted.  The
+                    // frames are released when the peer acknowledges them, and a
+                    // flow that never gets that far is failed by the retransmit
+                    // budget, which releases them as well.
+                    release_flow_reliability_state(connection_id, /*keep_frames*/ true);
                 }
             }
         }
 
         return skt;
+    }
+
+    /**
+     * @brief Releases a connection and posts its end-of-stream frame.
+     * @details See the declaration for why the per-flow send DSN has to
+     *          survive the release of the flow.
+     */
+    bool vmux_net::release_connection_and_post_fin(uint32_t connection_id, vmux_skt* refer_pointer) noexcept {
+        // Carry the per-flow send DSN across the release: the FIN has to
+        // continue the DSN space of its flow, not restart it.
+        uint32_t saved_dsn = 0;
+        bool has_dsn = false;
+        auto dsn = tx_flow_seq_.find(connection_id);
+        if (dsn != tx_flow_seq_.end()) {
+            saved_dsn = dsn->second;
+            has_dsn = true;
+        }
+
+        release_connection(connection_id, refer_pointer);
+
+        if (has_dsn) {
+            tx_flow_seq_[connection_id] = saved_dsn;
+        }
+
+        const bool posted = post(cmd_fin, NULLPTR, 0, connection_id);
+
+        // The DSN of the FIN is baked into its header by now, and a write
+        // that follows the FIN is refused, so no further frame can join
+        // this flow: the counter is not needed any more.
+        tx_flow_seq_.erase(connection_id);
+
+        return posted;
     }
 
     /**
@@ -4527,6 +5031,15 @@ namespace vmux {
             if (skt_tail != skt_endl) {
                 continue;
             }
+
+            // This connection id is live again: drop the record of its previous
+            // incarnation, so the frames of the new flow are not mistaken for
+            // retransmissions of the old one. The old flow's acknowledgement
+            // tracker goes with it: a stale tracker would make the next
+            // acknowledgement for this id report the previous flow's frontier
+            // and release frames the peer never delivered.
+            closed_flows_.erase(connection_id);
+            ack_trackers_.erase(connection_id);
 
             skt = ppp::make_shared_object<vmux_skt>(self, connection_id);
             if (NULLPTR == skt) {
