@@ -431,8 +431,7 @@ public:
             context_->run();
 #else
             io_tid_.store(static_cast<long>(::syscall(SYS_gettid)), std::memory_order_release);
-            boost::system::error_code ec;
-            context_->run(ec);
+            context_->run();
 #endif
         });
     }
@@ -480,8 +479,7 @@ public:
 #if defined(_WIN32)
                 context->run();
 #else
-                boost::system::error_code ec;
-                context->run(ec);
+                context->run();
 #endif
             });
         }
