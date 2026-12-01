@@ -23,7 +23,7 @@ env:
 
 jobs:
   prep:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     outputs:
       matrix: ${{ steps.set-platforms.outputs.matrix }}
     steps:
@@ -96,12 +96,6 @@ jobs:
           build-args: |
             VERSION=${{ steps.get-tag.outputs.tag }}
             RELEASE_TS=${{ steps.rel-ts.outputs.ts }}
-          # The downloader stage reads the release through the GitHub API. The
-          # anonymous budget is 60 requests per hour and per IP, and the CI
-          # runner egress IPs are shared, so an anonymous lookup intermittently
-          # gets a rate-limit body instead of the release.
-          secrets: |
-            github_token=${{ secrets.GITHUB_TOKEN }}
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.get-tag.outputs.tag }}
 
@@ -121,7 +115,7 @@ jobs:
 
   merge:
     if: github.event.inputs.arch == 'all'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     needs: build
     steps:
       - name: Checkout repository

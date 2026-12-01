@@ -7,10 +7,7 @@ name: Build · Windows x64
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
-  pull_request:
-    branches: [main, codex/runtime-ui-lifecycle-integration]
   workflow_dispatch:
 
 concurrency:
@@ -73,7 +70,6 @@ jobs:
             boost-system:$env:VCPKG_DEFAULT_TRIPLET `
             boost-asio:$env:VCPKG_DEFAULT_TRIPLET `
             boost-beast:$env:VCPKG_DEFAULT_TRIPLET `
-            boost-crc:$env:VCPKG_DEFAULT_TRIPLET `
             boost-coroutine:$env:VCPKG_DEFAULT_TRIPLET `
             boost-thread:$env:VCPKG_DEFAULT_TRIPLET `
             boost-context:$env:VCPKG_DEFAULT_TRIPLET `
@@ -108,7 +104,6 @@ jobs:
           msbuild .\ppp.vcxproj /m /restore `
             /p:Configuration=${{ matrix.configuration }} `
             /p:Platform=${{ matrix.platform }} `
-            /p:PreferredToolArchitecture=x64 `
             /p:VcpkgEnableManifest=false `
             /p:VcpkgEnabled=true `
             /p:VcpkgUseStatic=true `
@@ -153,12 +148,12 @@ jobs:
             if (Test-Path $src) { Copy-Item $src $artifactDir -Force }
           }
 
-          $zip = "openppp2-windows-${{ matrix.platform }}-${{ matrix.configuration }}.zip"
+          $zip = "openppp2-windows-amd64.zip"
           if (Test-Path $zip) { Remove-Item $zip -Force }
           Compress-Archive -Path (Join-Path $artifactDir '*') -DestinationPath $zip -Force
 
       - uses: actions/upload-artifact@v7
         with:
-          name: openppp2-windows-${{ matrix.platform }}-${{ matrix.configuration }}
-          path: openppp2-windows-${{ matrix.platform }}-${{ matrix.configuration }}.zip
+          name: openppp2-windows-amd64
+          path: openppp2-windows-amd64.zip
           if-no-files-found: error
