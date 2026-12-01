@@ -414,18 +414,10 @@ struct AcceptedFlow final {
 // and the accepted/cancelled flow records.
 class Bridge final {
 public:
-#if defined(_WIN32)
     using WorkGuard = boost::asio::executor_work_guard<boost::asio::io_context::executor_type>;
-#else
-    using WorkGuard = boost::asio::io_context::work;
-#endif
     Bridge() {
         context_ = std::make_shared<boost::asio::io_context>();
-#if defined(_WIN32)
         work_guard_ = std::make_unique<WorkGuard>(context_->get_executor());
-#else
-        work_guard_ = std::make_unique<WorkGuard>(*context_);
-#endif
         io_thread_ = std::thread([this]() noexcept {
 #if defined(_WIN32)
             context_->run();
@@ -470,17 +462,9 @@ public:
     bool StartRuntime(std::uint16_t echo_port, bool separate_echo = false) {
         if (separate_echo) {
             echo_context_ = std::make_shared<boost::asio::io_context>();
-#if defined(_WIN32)
             echo_guard_ = std::make_unique<WorkGuard>(echo_context_->get_executor());
-#else
-            echo_guard_ = std::make_unique<WorkGuard>(*echo_context_);
-#endif
             echo_thread_ = std::thread([context = echo_context_]() noexcept {
-#if defined(_WIN32)
                 context->run();
-#else
-                context->run();
-#endif
             });
         }
         echo_ = std::make_shared<EchoServer>(separate_echo ? *echo_context_ : *context_, echo_port);
@@ -1427,8 +1411,9 @@ void TestRejectedExternalAcceptOwnsBridgeFd() {
 
     const std::shared_ptr<boost::asio::io_context> context =
         std::make_shared<boost::asio::io_context>();
-    std::unique_ptr<boost::asio::io_context::work> work_guard =
-        std::make_unique<boost::asio::io_context::work>(*context);
+    using WorkGuard = boost::asio::executor_work_guard<boost::asio::io_context::executor_type>;
+    std::unique_ptr<WorkGuard> work_guard =
+        std::make_unique<WorkGuard>(context->get_executor());
     std::thread io_thread([context]() noexcept {
         context->run();
     });
