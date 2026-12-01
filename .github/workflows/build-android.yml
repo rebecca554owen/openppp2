@@ -175,8 +175,12 @@ jobs:
           make -j"$(nproc)"
           make install_sw
 
-      - name: Build Boost for Android ${{ matrix.abi }}
-        if: steps.cache-boost.outputs.cache-hit != 'true'
+      # The Boost headers have to be on disk before the build no matter what the
+      # cache restored: a cache entry that lost them would otherwise surface
+      # as a "boost/version.hpp file not found" compile error deep inside the
+      # CMake step. Only the archive build stays behind the cache-hit guard,
+      # since that is the expensive half.
+      - name: Prepare Boost sources for Android ${{ matrix.abi }}
         run: |
           set -euo pipefail
           boost_lib_version="$(printf '%s' "$BOOST_VERSION" | sed 's/\./_/g')"
@@ -192,6 +196,12 @@ jobs:
             mv "$extract" "$BOOST_SRC_DIR"
           fi
 
+          test -f "$BOOST_SRC_DIR/boost/version.hpp"
+
+      - name: Build Boost for Android ${{ matrix.abi }}
+        if: steps.cache-boost.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
           rm -rf "$BOOST_OUT_DIR"
           mkdir -p "$BOOST_OUT_DIR"
 
@@ -271,7 +281,13 @@ jobs:
           test -f "$OPENSSL_OUT_DIR/lib/libssl.a"
           test -f "$OPENSSL_OUT_DIR/lib/libcrypto.a"
           test -d "$OPENSSL_OUT_DIR/include/openssl"
-          test -f "$BOOST_SRC_DIR/boost/version.hpp"
+          # The modular headers live in the release tarball's assembled boost/
+          # tree, not in libs/. Assert the ones the sources include so a trim
+          # that dropped them fails here instead of inside the compiler.
+          for header in version.hpp asio.hpp beast.hpp filesystem.hpp regex.hpp \
+              stacktrace.hpp interprocess/file_mapping.hpp lockfree/queue.hpp; do
+            test -f "$BOOST_SRC_DIR/boost/$header"
+          done
           for lib in system coroutine thread context regex filesystem; do
             test -f "$BOOST_OUT_DIR/libboost_${lib}.a"
           done
