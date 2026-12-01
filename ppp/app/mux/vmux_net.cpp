@@ -2716,7 +2716,7 @@ namespace vmux {
         }
 
         const uint64_t key = ppp::app::mux::MuxRetransmitBuffer::Key(key_cid, ntohl(h->seq));
-        if (NULLPTR != rtx_.Find(key)) {
+        if (rtx_.Contains(key)) {
             return 0; // A retransmission, not a first send.
         }
         return (size_t)packet_length;
@@ -2827,8 +2827,11 @@ namespace vmux {
         size_t burst = (size_t)PPP_MUX_RELIABILITY_RXT_BURST;
         std::vector<uint64_t> leftover;
         for (uint64_t key : rtx_pending_) {
-            ppp::app::mux::MuxRtxEntry* entry = rtx_.Find(key);
-            if (NULLPTR == entry) {
+            // Snapshot, not Find(): the entry can be erased concurrently by
+            // the ACK receive path while this strand walk is in flight (see
+            // fail_exhausted_frames for the production crash this caused).
+            ppp::app::mux::MuxRtxSnapshot snap;
+            if (!rtx_.Snapshot(key, snap)) {
                 ppp::telemetry::Count("mux.rtx.spurious", 1);
                 continue; // ACKed/released since it was scheduled.
             }
@@ -2836,10 +2839,10 @@ namespace vmux {
                 leftover.emplace_back(key);
                 continue;
             }
-            if (entry->last_sent_tick == now && entry->last_link_id != 0) {
+            if (snap.last_sent_tick == now && snap.last_link_id != 0) {
                 continue; // Already (re)sent this turn (duplicate schedule); orphaned re-injections always go.
             }
-            if (entry->attempts >= rtx_max_attempts_) {
+            if (snap.attempts >= rtx_max_attempts_) {
                 // The attempt budget is spent, but the frame is not dead yet:
                 // it is kept alive until the fail deadline and re-sent on a
                 // relaxed cadence, so the peer keeps seeing the hole and the
@@ -2850,7 +2853,7 @@ namespace vmux {
                 //
                 // The fail itself happens in fail_exhausted_frames(), outside
                 // this send path.
-                if ((now - entry->last_sent_tick) < rtx_exhausted_backoff_ms_) {
+                if ((now - snap.last_sent_tick) < rtx_exhausted_backoff_ms_) {
                     leftover.emplace_back(key);
                     continue;
                 }
@@ -2860,13 +2863,13 @@ namespace vmux {
             // ORIGINAL sequence number so the receiver deduplicates them.
             // A retransmission on a draining/dead carrier would just be lost
             // again and waste the attempt: pick a listed, schedulable one.
-            vmux_linklayer_ptr chosen = tx_link_pick(entry->length);
+            vmux_linklayer_ptr chosen = tx_link_pick(snap.length);
             if (NULLPTR == chosen || !chosen->schedulable()) {
                 leftover.emplace_back(key); // No credit right now; a completion re-drives us.
                 continue;
             }
 
-            if (!underlyin_sent(chosen, entry->buffer, entry->length, tx_completion_ptr())) {
+            if (!underlyin_sent(chosen, snap.buffer, snap.length, tx_completion_ptr())) {
                 tx_link_withdraw(chosen); // the refusing carrier is going away
                 leftover.emplace_back(key);
                 continue;
@@ -2928,13 +2931,20 @@ namespace vmux {
         std::vector<std::uint64_t> exhausted;
         rtx_.CollectExhausted(now, rtx_max_attempts_, rtx_fail_after_ms(), exhausted);
         for (const std::uint64_t key : exhausted) {
-            ppp::app::mux::MuxRtxEntry* entry = rtx_.Find(key);
-            if (NULLPTR == entry) {
+            // Snapshot, not Find(): the retransmit state is mutated from the
+            // ACK receive path and the TX send path on other threads, so a raw
+            // entry pointer can be freed between Find() and the reads below
+            // (the production SIGSEGV was exactly that freed-entry read).
+            // The snapshot retains the frame bytes via shared_ptr, so the
+            // compat branch below stays valid even if the entry is erased
+            // concurrently.
+            ppp::app::mux::MuxRtxSnapshot snap;
+            if (!rtx_.Snapshot(key, snap)) {
                 continue; // Already released by an ACK or a flow reset.
             }
             const uint32_t cid = ppp::app::mux::MuxRetransmitBuffer::KeyCid(key);
-            const uint32_t attempts = entry->attempts;
-            const uint64_t age = (now >= entry->first_sent_tick) ? (now - entry->first_sent_tick) : 0;
+            const uint32_t attempts = snap.attempts;
+            const uint64_t age = (now >= snap.first_sent_tick) ? (now - snap.first_sent_tick) : 0;
             ppp::telemetry::Count("mux.rtx.exhausted", 1);
             ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "mux",
                 "rtx exhausted: cid=%u seq=%u attempts=%u age=%llums; failing that connection only",
@@ -2959,8 +2969,8 @@ namespace vmux {
             // budget hostage) and keep the session alive.
             {
                 uint32_t frame_cid = 0;
-                if (entry->length >= (int)sizeof(vmux_hdr) && NULLPTR != entry->buffer) {
-                    const vmux_hdr* fh = (const vmux_hdr*)entry->buffer.get();
+                if (snap.length >= (int)sizeof(vmux_hdr) && NULLPTR != snap.buffer) {
+                    const vmux_hdr* fh = (const vmux_hdr*)snap.buffer.get();
                     frame_cid = ntohl(fh->connection_id);
                 }
                 rtx_.Erase(key);
