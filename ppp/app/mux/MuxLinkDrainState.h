@@ -49,17 +49,20 @@ public:
 
     void BeginRetire() noexcept {
         std::lock_guard<std::mutex> scope(mutex_);
-        retiring_ = true;
+        retiring_.store(true, std::memory_order_release);
     }
 
     bool accepting_writes() const noexcept { return !retiring(); }
     bool retiring() const noexcept {
-        std::lock_guard<std::mutex> scope(mutex_);
-        return retiring_;
+        // Lock-free on purpose: this predicate sits on the carrier-selection hot
+        // path (tx_link_pick), and a mutex there means the scheduler can block
+        // on a link whose drain state is held by another thread. The retirement
+        // flag is a single monotonic bit, so an atomic is enough.
+        return retiring_.load(std::memory_order_acquire);
     }
     bool reapable() const noexcept {
         std::lock_guard<std::mutex> scope(mutex_);
-        return retiring_ && inflight_ == 0;
+        return retiring_.load(std::memory_order_relaxed) && inflight_ == 0;
     }
     std::size_t inflight() const noexcept {
         std::lock_guard<std::mutex> scope(mutex_);
@@ -86,7 +89,7 @@ private:
 
     mutable std::mutex mutex_;
     std::size_t inflight_ = 0;
-    bool retiring_ = false;
+    std::atomic<bool> retiring_{false}; ///< Monotonic retirement bit; read lock-free by retiring().
 };
 
 } // namespace ppp::app::mux
