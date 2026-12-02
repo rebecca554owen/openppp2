@@ -46,8 +46,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("files: release-assets/*", self.workflow)
         self.assertIn("fail_on_unmatched_files: true", self.workflow)
 
-    def test_release_requires_exact_32_asset_matrix(self):
-        start = self.workflow.index("required_package_assets=(")
+    def test_release_manifest_covers_the_32_known_packages(self):
+        start = self.workflow.index("known_package_assets=(")
         end = self.workflow.index("\n          )", start)
         manifest = self.workflow[start:end]
         actual = re.findall(r'"([^"]+)"', manifest)
@@ -84,9 +84,17 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
         self.assertEqual(len(expected), 32)
         self.assertEqual(actual, expected)
+
+        # The manifest is the set of packages a release may contain. A build
+        # that did not succeed leaves its platform out of the release, so the
+        # manifest is an allow-list rather than a checklist: every published
+        # package has to be one of these and has to be non-empty, and a
+        # release without any package is refused.
         self.assertIn("exactly 32 assets", self.workflow)
-        self.assertIn("Required release package is missing or empty", self.workflow)
-        self.assertIn("Expected exactly ${#required_package_assets[@]} package assets", self.workflow)
+        self.assertIn("Unexpected release package", self.workflow)
+        self.assertIn("Published release package is empty", self.workflow)
+        self.assertIn("Release contains no package", self.workflow)
+        self.assertNotIn("Required release package is missing or empty", self.workflow)
 
     def test_expected_asset_names_follow_current_build_packaging(self):
         workflows = {

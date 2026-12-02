@@ -116,30 +116,58 @@ class CIWorkflowContractTests(unittest.TestCase):
         errors = validator.validate_summary(invalid)
         self.assertTrue(any("job_status must be success" in error for error in errors))
 
-    def test_release_requires_same_sha_success_and_complete_packages(self) -> None:
+    def test_release_publishes_only_the_successful_builds(self) -> None:
         workflow = self.read("release.yml")
         for required in (
             "build-windows-x64.yml",
             "build-windows-arm64.yml",
             "build-macos.yml",
             "test.yml",
-            '[[ \"$run_sha\" != \"$RELEASE_SHA\" || \"$conclusion\" != \"success\" ]]',
+            "candidate_workflows=(",
+            'if [[ "$run_sha" != "$RELEASE_SHA" ]]; then',
+            'if [[ "$conclusion" != "success" ]]; then',
+            "::warning::",
+            "_skipped=",
+            "known_package_assets=(",
             "if [[ ! -s \"release-assets/${name}\" ]]; then",
-            "Expected exactly ${#required_package_assets[@]} package assets",
+            "Unexpected release package",
+            "Release package manifest must contain exactly 32 assets",
             "lifecycle-acceptance-summary",
             "tools/verify_network_lifecycle_summary.py",
             "The lifecycle acceptance summary is not published yet",
         ):
             self.assertIn(required, workflow)
 
+        # A build that did not succeed leaves its platform out of the release
+        # instead of failing the publication. Every platform stays a candidate,
+        # so nothing is dropped from the list behind the operator's back.
+        candidates = workflow.split("candidate_workflows=(", 1)[1].split(")", 1)[0]
+        for candidate in (
+            "build-android.yml",
+            "build-linux-amd64.yml",
+            "build-linux-cross.yml",
+            "build-macos.yml",
+            "build-windows-x64.yml",
+            "build-windows-arm64.yml",
+            "build-go-guardian.yml",
+        ):
+            self.assertIn(candidate, candidates)
+
         # The unit test workflow produces none of the release assets, so it
-        # is not a gate; its lifecycle summary is verified when it is there.
-        gate = workflow.split("required_workflows=(", 1)[1].split(")", 1)[0]
-        self.assertNotIn("test.yml", gate)
+        # is not a candidate; its lifecycle summary is verified when it is there.
+        self.assertNotIn("test.yml", candidates)
 
         # The summary is optional evidence, not a gate: one that does not
         # verify warns and lets the publication continue.
         self.assertIn("::warning::The lifecycle acceptance summary", workflow)
+
+    def test_android_and_macos_builds_follow_main(self) -> None:
+        # The release picks the assets of the successful builds, and a build
+        # only reaches a release branch through a main push or a tag push.
+        for name in ("build-android.yml", "build-macos.yml"):
+            workflow = self.read(name)
+            self.assertIn("branches: [main]", workflow)
+            self.assertIn("tags: ['v*']", workflow)
 
     def test_windows_x64_build_reports_missing_artifacts(self) -> None:
         workflow = self.read("build-windows-x64.yml")
