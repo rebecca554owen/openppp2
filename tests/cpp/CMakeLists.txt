@@ -711,6 +711,13 @@ openppp2_add_cpp_test(mux_flow_refusal_contract_test SOURCES
     mux_flow_refusal_contract_test.cpp)
 target_compile_definitions(mux_flow_refusal_contract_test PRIVATE
     OPENPPP2_SOURCE_ROOT="${OPENPPP2_ROOT}")
+# The FEC encoder lock must not span post_internal(): that call drains the tx
+# path synchronously and re-enters the same non-recursive mutex through
+# fec_note_sent(), which deadlocks the session instead of crashing it.
+openppp2_add_cpp_test(mux_fec_encoder_lock_contract_test SOURCES
+    mux_fec_encoder_lock_contract_test.cpp)
+target_compile_definitions(mux_fec_encoder_lock_contract_test PRIVATE
+    OPENPPP2_SOURCE_ROOT="${OPENPPP2_ROOT}")
 openppp2_add_cpp_test(mux_fin_dsn_contract_test SOURCES
     mux_fin_dsn_contract_test.cpp)
 target_compile_definitions(mux_fin_dsn_contract_test PRIVATE
