@@ -3391,10 +3391,17 @@ namespace vmux {
             fec_frame_cache_bytes_ += (size_t)length;
         }
 
-        fec_try_recover_groups(linklayer, connection_id, seq, now);
+        // The recovered frames are delivered after the group traversal has
+        // finished. Delivery re-enters this path and can release the flow,
+        // which erases the FEC group list while the traversal is holding an
+        // iterator into it.
+        const std::vector<std::pair<std::shared_ptr<Byte>, int>> recovered_frames =
+            fec_try_recover_groups(linklayer, connection_id, seq, now);
+        deliver_recovered_frames(linklayer, recovered_frames, now);
     }
 
-    void vmux_net::fec_try_recover_groups(const vmux_linklayer_ptr& linklayer, uint32_t connection_id, uint32_t seq, uint64_t now) noexcept {
+    std::vector<std::pair<std::shared_ptr<Byte>, int>> vmux_net::fec_try_recover_groups(const vmux_linklayer_ptr& linklayer, uint32_t connection_id, uint32_t seq, uint64_t now) noexcept {
+        std::vector<std::pair<std::shared_ptr<Byte>, int>> recovered_frames;
         for (vmux::list<fec_rx_group>::iterator git = fec_groups_.begin(); git != fec_groups_.end();) {
             fec_rx_group& group = *git;
 
@@ -3453,15 +3460,10 @@ namespace vmux {
                         ntohl(rh->seq) == want.sequence) {
                         ppp::telemetry::Count("mux.fec.recovered", 1);
                         note_ack_pending(want.connection_id, want.sequence, now);
-                        const bool delivered = (ordering_mode_ == ordering_flow_v2)
-                            ? packet_input_flow(linklayer, rh, recovered_length, now, recovered)
-                            : packet_input_unorder(linklayer, rh, recovered_length, now, recovered);
-                        if (!delivered) {
-                            // FEC 恢复帧与正常帧竞速交付同一 DSN：窗口拒绝（重复/
-                            // 乱序竞态）无害——正常帧已承载同一数据，丢弃恢复帧
-                            // 即可；会话重建（close_exec）是过度反应。
-                            ppp::telemetry::Count("mux.fec.recover_stale", 1);
-                        }
+                        // Collected, not delivered here: the delivery re-enters
+                        // this path and can erase the group that this traversal
+                        // is holding an iterator for.
+                        recovered_frames.emplace_back(recovered, recovered_length);
                     }
                     else {
                         ppp::telemetry::Count("mux.fec.recover_invalid", 1);
@@ -3478,6 +3480,33 @@ namespace vmux {
             }
             else {
                 ++git;
+            }
+        }
+        return recovered_frames;
+    }
+
+    /**
+     * @brief Delivers the frames recovered from the FEC parity groups.
+     *
+     * The delivery re-enters the receive path (packet_input ->
+     * packet_input_fec -> fec_try_recover_groups) and can release the flow,
+     * which erases the FEC group list. It must therefore run outside any
+     * traversal of that list.
+     */
+    void vmux_net::deliver_recovered_frames(const vmux_linklayer_ptr& linklayer, const std::vector<std::pair<std::shared_ptr<Byte>, int>>& frames, uint64_t now) noexcept {
+        for (const std::pair<std::shared_ptr<Byte>, int>& frame : frames) {
+            if (NULLPTR == frame.first || frame.second < (int)sizeof(vmux_hdr)) {
+                continue;
+            }
+            vmux_hdr* rh = (vmux_hdr*)frame.first.get();
+            const bool delivered = (ordering_mode_ == ordering_flow_v2)
+                ? packet_input_flow(linklayer, rh, frame.second, now, frame.first)
+                : packet_input_unorder(linklayer, rh, frame.second, now, frame.first);
+            if (!delivered) {
+                // FEC 恢复帧与正常帧竞速交付同一 DSN：窗口拒绝（重复/乱序竞态）
+                // 无害——正常帧已承载同一数据，丢弃恢复帧即可；会话重建
+                // （close_exec）是过度反应。
+                ppp::telemetry::Count("mux.fec.recover_stale", 1);
             }
         }
     }
@@ -3525,7 +3554,13 @@ namespace vmux {
         // the group is already one frame short (or complete).
         if (!fec_groups_.empty() && !fec_groups_.back().view.entries.empty()) {
             const ppp::app::mux::MuxFecFrameId& first = fec_groups_.back().view.entries.front();
-            fec_try_recover_groups(linklayer, first.connection_id, first.sequence, now);
+            // Copy the identifiers: the reference points into the group list,
+            // which the recovery may erase.
+            const uint32_t first_cid = first.connection_id;
+            const uint32_t first_seq = first.sequence;
+            const std::vector<std::pair<std::shared_ptr<Byte>, int>> recovered_frames =
+                fec_try_recover_groups(linklayer, first_cid, first_seq, now);
+            deliver_recovered_frames(linklayer, recovered_frames, now);
         }
     }
 
