@@ -3,6 +3,12 @@ CMAKE_MINIMUM_REQUIRED(VERSION 3.5)
 # Define the solutions name.
 SET(NAME ppp)
 PROJECT(${NAME} VERSION 2.1.9.0 LANGUAGES C CXX)# CMAKE_CURRENT_SOURCE_DIR
+# Allow CI to inject a concrete version label (e.g. v2.2.0-<short sha>).
+# Overrides the hardcoded PPP_APPLICATION_VERSION default in ppp/stdafx.h.
+IF(DEFINED PPP_APPLICATION_VERSION)
+    ADD_DEFINITIONS(-DPPP_APPLICATION_VERSION="${PPP_APPLICATION_VERSION}")
+ENDIF()
+
 
 # C/CXX compiler configurations.
 IF(MSVC)
@@ -727,6 +733,8 @@ IF(ENABLE_VMUX_RECEIVE_SEMANTICS_TEST)
     ENDIF()
     ADD_TEST(NAME vmux_receive_semantics_test COMMAND vmux_receive_semantics_test)
 ENDIF()
+
+
 
 IF(ENABLE_TESTS)
     ENABLE_TESTING()
