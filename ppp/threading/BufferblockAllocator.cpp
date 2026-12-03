@@ -215,7 +215,10 @@ namespace ppp
             memory_maxof_ = NULLPTR;
 
 #if !defined(_WIN32)
-            ppp::io::File::Delete(path_.data());
+            /* Direct unlink: the temp vmem file is best-effort cleanup. During global
+               teardown File::Delete would call SetLastErrorCode -> GetTickCount and touch
+               the already-freed Executors singleton (heap-use-after-free). */
+            ::unlink(path_.data());
 #endif
         }
 
