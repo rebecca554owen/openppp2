@@ -651,6 +651,12 @@ openppp2_add_cpp_test(vmux_reliability_negotiation_test SOURCES
     vmux_reliability_negotiation_test.cpp)
 openppp2_add_cpp_test(vmux_ack_tracker_test SOURCES
     vmux_ack_tracker_test.cpp)
+# Only the sequence spaces that gained data since the last ACK are encoded,
+# and as many ACK frames as needed are sent to cover them all.  Without that,
+# a session with more flows than the per-frame block cap reports the same
+# subset forever and the remaining flows are never acknowledged.
+openppp2_add_cpp_test(vmux_ack_pending_test SOURCES
+    vmux_ack_pending_test.cpp)
 openppp2_add_cpp_test(vmux_retransmit_buffer_test SOURCES
     vmux_retransmit_buffer_test.cpp)
 openppp2_add_cpp_test(vmux_fec_codec_test SOURCES
