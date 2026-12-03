@@ -724,8 +724,16 @@ namespace vmux {
         void                                                                        fec_note_received(const vmux_linklayer_ptr& linklayer, uint32_t connection_id, uint32_t seq, const std::shared_ptr<Byte>& buffer, int length, uint64_t now) noexcept;
         /** @brief Emit the running FEC group as a cmd_fec frame when non-empty (strand-affine). */
         void                                                                        fec_flush_group() noexcept;
-        /** @brief Attempt single-loss recovery for every group that references (cid, seq). */
-        void                                                                        fec_try_recover_groups(const vmux_linklayer_ptr& linklayer, uint32_t connection_id, uint32_t seq, uint64_t now) noexcept;
+        /**
+         * @brief Attempt single-loss recovery for every group that references (cid, seq).
+         *
+         * Returns the recovered frames instead of delivering them: the delivery
+         * re-enters this path and can erase the FEC group list, so it must not
+         * run while this traversal holds an iterator into that list.
+         */
+        std::vector<std::pair<std::shared_ptr<Byte>, int>>                          fec_try_recover_groups(uint32_t connection_id, uint32_t seq, uint64_t now) noexcept;
+        /** @brief Delivers the frames recovered from the FEC parity groups. */
+        void                                                                        deliver_recovered_frames(const vmux_linklayer_ptr& linklayer, const std::vector<std::pair<std::shared_ptr<Byte>, int>>& frames, uint64_t now) noexcept;
 
         /** @brief Process SYN request and create connecting vmux socket state. */
         bool                                                                        process_rx_connecting(std::shared_ptr<vmux_skt>& skt, uint32_t connection_id, const char* host, int host_size) noexcept;

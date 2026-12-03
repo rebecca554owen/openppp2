@@ -503,6 +503,8 @@ jobs:
             -DENABLE_VMUX_RECEIVE_SEMANTICS_TEST=ON \
             -DENABLE_VMUX_FIN_DSN_TEST=ON \
             -DENABLE_VMUX_CARRIER_LIVENESS_TEST=ON \
+            -DENABLE_VMUX_FEC_STATE_LOCK_TEST=ON \
+            -DENABLE_VMUX_FEC_RECOVERY_DELIVERY_TEST=ON \
             -DENABLE_SYSNAT=OFF \
             -DENABLE_IO_URING=OFF \
             -DENABLE_SIMD=OFF \
@@ -518,6 +520,8 @@ jobs:
           bin/vmux_receive_semantics_test
           bin/vmux_fin_dsn_test
           bin/vmux_carrier_liveness_test
+          bin/vmux_fec_state_lock_test
+          bin/vmux_fec_recovery_delivery_test
 
       - name: Collect ASan artifact
         run: |

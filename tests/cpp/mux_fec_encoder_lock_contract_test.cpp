@@ -286,7 +286,7 @@ int main() {
         //     frame must not tear the session down.
         {
             const std::string recover =
-                CleanBody(raw, "void vmux_net::fec_try_recover_groups(");
+                CleanBody(raw, "vmux_net::fec_try_recover_groups(");
             Require(!recover.empty(), "fec_try_recover_groups() not found in vmux_net.cpp");
             Require(recover.find("close_exec(") == std::string::npos,
                 "fec_try_recover_groups() must not call close_exec(): a recovered frame that "
