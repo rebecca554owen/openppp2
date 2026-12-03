@@ -3241,32 +3241,45 @@ namespace vmux {
             return;
         }
 
-        for (vmux::list<uint64_t>::iterator it = fec_frame_cache_order_.begin(); it != fec_frame_cache_order_.end();) {
-            if (ppp::app::mux::MuxRetransmitBuffer::KeyCid(*it) == connection_id) {
-                vmux::unordered_map<uint64_t, fec_cached_frame>::iterator cit = fec_frame_cache_.find(*it);
-                if (cit != fec_frame_cache_.end()) {
-                    fec_frame_cache_bytes_ -= (size_t)cit->second.length;
-                    fec_frame_cache_.erase(cit);
+        // The FEC receive state is shared with the carrier strands:
+        // fec_note_received() mutates the same frame cache and group tables
+        // from a carrier strand, under fec_rx_mutex_. Releasing a flow's
+        // frames has to take the same lock, otherwise the session strand and
+        // a carrier strand mutate one hash table concurrently and corrupt it
+        // (the production SIGSEGV landed inside the table's own find()).
+        //
+        // No lock-order inversion: fec_note_received() holds the lock only for
+        // in-memory work and never waits for the session strand while
+        // holding it. The mutex is recursive, so nesting is safe.
+        {
+            std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
+            for (vmux::list<uint64_t>::iterator it = fec_frame_cache_order_.begin(); it != fec_frame_cache_order_.end();) {
+                if (ppp::app::mux::MuxRetransmitBuffer::KeyCid(*it) == connection_id) {
+                    vmux::unordered_map<uint64_t, fec_cached_frame>::iterator cit = fec_frame_cache_.find(*it);
+                    if (cit != fec_frame_cache_.end()) {
+                        fec_frame_cache_bytes_ -= (size_t)cit->second.length;
+                        fec_frame_cache_.erase(cit);
+                    }
+                    it = fec_frame_cache_order_.erase(it);
                 }
-                it = fec_frame_cache_order_.erase(it);
-            }
-            else {
-                ++it;
-            }
-        }
-        for (vmux::list<fec_rx_group>::iterator it = fec_groups_.begin(); it != fec_groups_.end();) {
-            bool references = false;
-            for (const ppp::app::mux::MuxFecFrameId& id : it->view.entries) {
-                if (id.connection_id == connection_id) {
-                    references = true;
-                    break;
+                else {
+                    ++it;
                 }
             }
-            if (references) {
-                it = fec_groups_.erase(it);
-            }
-            else {
-                ++it;
+            for (vmux::list<fec_rx_group>::iterator it = fec_groups_.begin(); it != fec_groups_.end();) {
+                bool references = false;
+                for (const ppp::app::mux::MuxFecFrameId& id : it->view.entries) {
+                    if (id.connection_id == connection_id) {
+                        references = true;
+                        break;
+                    }
+                }
+                if (references) {
+                    it = fec_groups_.erase(it);
+                }
+                else {
+                    ++it;
+                }
             }
         }
     }
