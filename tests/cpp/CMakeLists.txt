@@ -718,6 +718,13 @@ openppp2_add_cpp_test(mux_fec_encoder_lock_contract_test SOURCES
     mux_fec_encoder_lock_contract_test.cpp)
 target_compile_definitions(mux_fec_encoder_lock_contract_test PRIVATE
     OPENPPP2_SOURCE_ROOT="${OPENPPP2_ROOT}")
+# The route-list fetch has to frame its body exactly: a truncated body would be
+# applied as if it were a complete route list, and that changes the routing
+# policy of the client.
+openppp2_add_cpp_test(chnroutes2_http_framing_test SOURCES
+    chnroutes2_http_framing_test.cpp)
+target_include_directories(chnroutes2_http_framing_test PRIVATE
+    "${OPENPPP2_ROOT}/common")
 openppp2_add_cpp_test(mux_fin_dsn_contract_test SOURCES
     mux_fin_dsn_contract_test.cpp)
 target_compile_definitions(mux_fin_dsn_contract_test PRIVATE
