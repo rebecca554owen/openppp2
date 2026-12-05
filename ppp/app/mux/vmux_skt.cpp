@@ -72,8 +72,7 @@ namespace vmux {
         rx_queue_bytes_ = 0;
         tx_socket = std::move(tx_socket_);
 
-        if (ActiveEventHandler event = std::move(active_event); event) {
-            active_event = NULLPTR;
+        if (ActiveEventHandler event = take_active_event(); event) {
             event(this, false);
         }
 
@@ -100,8 +99,7 @@ namespace vmux {
         }
 
         on_connected(false);
-        if (DisposedEventHandler event = std::move(disposed_event); event) {
-            disposed_event = NULLPTR;
+        if (DisposedEventHandler event = take_disposed_event(); event) {
             event(this);
         }
     }
@@ -119,14 +117,18 @@ namespace vmux {
      * @brief Take and clear the one-shot connect callback.
      * @return Stored callback when available; otherwise empty callback.
      */
-    vmux_skt::ConnectAsynchronousCallback vmux_skt::clear_event() noexcept {
+    vmux_skt::ConnectAsynchronousCallback vmux_skt::take_connect_event() noexcept {
         ConnectAsynchronousCallback cb;
-        if (!status_.connecton_) {
-            status_.connecton_ = true;
-            cb = std::move(connect_ac_);
+        {
+            SynchronizationObjectScope __SCOPE__(event_mutex_);
+            if (!status_.connecton_) {
+                status_.connecton_ = true;
+                cb = std::move(connect_ac_);
+            }
+
+            connect_ac_ = NULLPTR;
         }
 
-        connect_ac_ = NULLPTR;
         return cb;
     }
 
@@ -135,10 +137,54 @@ namespace vmux {
      * @param ok true when connect path succeeded.
      */
     void vmux_skt::on_connected(bool ok) noexcept {
-        ConnectAsynchronousCallback connect_ac = clear_event();
-        if (NULLPTR != connect_ac) {
+        ConnectAsynchronousCallback connect_ac = take_connect_event();
+        if (connect_ac) {
             connect_ac(this, ok);
         }
+    }
+
+    /**
+     * @brief Install the activity callback; safe to call from any strand.
+     */
+    void vmux_skt::set_active_event(const ActiveEventHandler& handler) noexcept {
+        SynchronizationObjectScope __SCOPE__(event_mutex_);
+        active_event_ = handler;
+    }
+
+    /**
+     * @brief Install the disposal callback; safe to call from any strand.
+     */
+    void vmux_skt::set_disposed_event(const DisposedEventHandler& handler) noexcept {
+        SynchronizationObjectScope __SCOPE__(event_mutex_);
+        disposed_event_ = handler;
+    }
+
+    /**
+     * @brief Copy the activity callback under the event lock.
+     */
+    vmux_skt::ActiveEventHandler vmux_skt::copy_active_event() noexcept {
+        SynchronizationObjectScope __SCOPE__(event_mutex_);
+        return active_event_;
+    }
+
+    /**
+     * @brief Move the activity callback out of its slot and clear the slot.
+     */
+    vmux_skt::ActiveEventHandler vmux_skt::take_active_event() noexcept {
+        SynchronizationObjectScope __SCOPE__(event_mutex_);
+        ActiveEventHandler handler = std::move(active_event_);
+        active_event_ = NULLPTR;
+        return handler;
+    }
+
+    /**
+     * @brief Move the disposal callback out of its slot and clear the slot.
+     */
+    vmux_skt::DisposedEventHandler vmux_skt::take_disposed_event() noexcept {
+        SynchronizationObjectScope __SCOPE__(event_mutex_);
+        DisposedEventHandler handler = std::move(disposed_event_);
+        disposed_event_ = NULLPTR;
+        return handler;
     }
 
     /**
@@ -410,7 +456,11 @@ namespace vmux {
             return false;
         }
 
-        connect_ac_ = ac;
+        {
+            SynchronizationObjectScope __SCOPE__(event_mutex_);
+            connect_ac_ = ac;
+        }
+
         status_.fin_ = true;
         
         tx_strand_ = strand;
@@ -1125,8 +1175,8 @@ namespace vmux {
      * @param now Current tick value.
      */
     void vmux_skt::active(uint64_t now) noexcept {
-        ActiveEventHandler h = active_event; 
-        if (NULLPTR != h) {
+        ActiveEventHandler h = copy_active_event();
+        if (h) {
             h(this, !status_.disposed_);
         }
 

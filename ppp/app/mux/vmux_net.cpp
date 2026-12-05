@@ -5114,7 +5114,7 @@ namespace vmux {
             return true;
         }
         else {
-            skt->clear_event();
+            skt->take_connect_event();
             skt->close();
             ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::SocketConnectFailed);
             return false;

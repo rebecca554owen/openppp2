@@ -166,11 +166,11 @@ namespace ppp {
                             return -1;
                         }
 
-                        mux_connection->disposed_event =
+                        mux_connection->set_disposed_event(
                             [reference](vmux::vmux_skt*) noexcept {
                                 reference->Dispose();
-                            };
-                        mux_connection->active_event =
+                            });
+                        mux_connection->set_active_event(
                             [reference](vmux::vmux_skt*, bool success) noexcept {
                                 if (success) {
                                     reference->Update();
@@ -178,7 +178,7 @@ namespace ppp {
                                 else {
                                     reference->Dispose();
                                 }
-                            };
+                            });
 
                         out = mux_connection;
                         return 0;
