@@ -56,6 +56,28 @@ idle → starting → preparing_host → connecting → handshaking → applying
 | `openppp2 restart` / `reload` | Manual restart (re-reads the configuration) |
 | systemd `Restart=always` / Guardian `autoRestart` | External restart after abnormal exit; see [Deployment](DEPLOYMENT.md) |
 
+### 4.1 Throughput halved while both ends look healthy
+
+A carrier congestion-control module is a **per-connection** bandwidth
+estimator. A carrier that has carried only slow traffic for a long time
+keeps a low estimate, so its congestion window stays at roughly half of
+what the same path can carry. The symptom is a tunnel that is healthy in
+every observable (`phase=connected`, full link count, no errors, all bytes
+delivered) but delivers about half the throughput of a comparable peer on
+the same path.
+
+Tell it apart from a slow path by comparing the **sender's** congestion
+windows, not the receiver's:
+
+```bash
+# the bulk travels server -> client, so the sender is the server side
+ss -tin | grep -A1 ':<server-port>' | grep -oE 'cwnd:[0-9]+' | awk -F: '{s+=$2;n++} END {print "cwnd mean", s/n}'
+```
+
+Equal RTT and equal congestion control with half the window means the
+estimate has degraded, not the path. Restarting the server rebuilds the
+carriers and re-estimates from scratch, which restores the throughput.
+
 ## 5. Safe operating sequence
 
 1. Record the full start command, configuration path, and initial output.

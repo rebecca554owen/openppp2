@@ -158,6 +158,29 @@ sudo launchctl load -w /Library/LaunchDaemons/org.openppp2.client.plist
 
 升级前请阅读发行说明。v2.1.7 起新增 `client.policy` 与 `ppp policy`；`client.policy` 与旧版分流字段不能混用（见 [策略 v2](../guides/POLICY_CLI_CN.md)）。
 
+### 8.1 宿主机内核升级（Linux）
+
+承载隧道的机器升级内核后，**树外拥塞控制模块不会跟着内核走**：`tcp_kcc` 加载失败，
+内核会**静默忽略**配置的拥塞控制并回落 `cubic`，隧道照常运行、**没有任何告警**。
+结果：承载 socket 失去调优过的算法，传输吞吐掉一截。
+
+每次升级内核后都要先查一遍，再看任何吞吐数字：
+
+```bash
+cat /proc/sys/net/ipv4/tcp_available_congestion_control   # 必须含 kcc
+cat /proc/sys/net/ipv4/tcp_congestion_control             # 必须是 kcc
+lsmod | grep tcp_kcc                                      # 必须已加载
+ss -tin | grep -A1 -E ':<server-port>' | grep -oE '^\s+(kcc|cubic)' | sort | uniq -c
+```
+
+若可用列表里没有 `kcc`，就地为当前内核重编模块并重新应用方案：
+
+```bash
+bash bbr.sh   # 菜单 1（编译/安装 tcp_kcc），再菜单 3 -> 1（cake + kcc）
+```
+
+拥塞控制只作用于**新建** socket，所以之后要重启隧道实例；已有承载连接仍用建连时的算法。
+
 ## 9. 常见拓扑
 
 | 拓扑 | 参考 |

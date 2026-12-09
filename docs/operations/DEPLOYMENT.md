@@ -158,6 +158,35 @@ Within one mode, **the same configuration file** can run only once (a second ins
 
 Read the release notes before upgrading. v2.1.7 added `client.policy` and `ppp policy`; `client.policy` cannot be mixed with legacy split fields (see [Policy v2](../guides/POLICY_CLI.md)).
 
+### 8.1 Host kernel upgrades (Linux)
+
+A kernel upgrade on a host that carries the tunnel invalidates any out-of-tree
+congestion-control module: `tcp_kcc` does not follow the kernel. The module then
+fails to load, the kernel **silently ignores** the configured congestion
+control and falls back to `cubic`, and the tunnel keeps running with no warning
+whatsoever. The carrier sockets then lose the tuned algorithm and the transfer
+throughput drops.
+
+Check this after **every** kernel upgrade, before trusting any throughput number:
+
+```bash
+cat /proc/sys/net/ipv4/tcp_available_congestion_control   # must contain kcc
+cat /proc/sys/net/ipv4/tcp_congestion_control             # must be kcc
+lsmod | grep tcp_kcc                                      # must be loaded
+ss -tin | grep -A1 -E ':<server-port>' | grep -oE '^\s+(kcc|cubic)' | sort | uniq -c
+```
+
+If `kcc` is missing from the available list, rebuild the module for the running
+kernel and re-apply the scheme:
+
+```bash
+bash bbr.sh   # menu 1 (build/install tcp_kcc), then menu 3 -> 1 (cake + kcc)
+```
+
+The congestion control only applies to **new** sockets, so restart the tunnel
+instances afterwards; the existing carriers keep the algorithm they were
+created with.
+
 ## 9. Common topologies
 
 | Topology | Reference |
