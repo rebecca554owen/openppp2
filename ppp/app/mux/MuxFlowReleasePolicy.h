@@ -17,6 +17,18 @@
  * response frames of a half-closed flow had neither a retransmit buffer nor
  * a parity group.
  *
+ * Production call sites:
+ *   - vmux_net::maybe_release_flow(): the peer closed its send direction
+ *     (peer_closed). Our direction is still open, so the protection stays.
+ *   - vmux_net::fail_flow(): the flow failed (failed). Its frames are gone
+ *     and can never be retransmitted, so the protection goes with them.
+ *
+ * The local close (vmux_net::release_connection()) does NOT go through this
+ * policy: it keeps the retained frames for a different reason -- their
+ * sequence numbers were already spent, so dropping them would leave a hole in
+ * the peer's sequence space. The local_closed flag therefore has no
+ * production call site yet.
+ *
  * Pure functions / ASIO-free value types: unit-testable in isolation.
  */
 

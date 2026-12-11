@@ -202,8 +202,19 @@ int main() {
 
         const std::string fail_body = FunctionBody(net, "vmux_net::fail_flow(");
         Require(!fail_body.empty(), "fail_flow must exist");
-        Require(fail_body.find("release_flow_reliability_state(connection_id)") != std::string::npos,
+        Require(fail_body.find("release_flow_reliability_state(connection_id") != std::string::npos,
                 "fail_flow must release the retained frames of the flow");
+
+        // A failed flow is dead: its frames are gone and can never be
+        // retransmitted, so the release must NOT keep them. The decision goes
+        // through the send-protection policy (the failed flag drops the
+        // protection), and the release must not keep the frames on its own
+        // either.
+        Require(fail_body.find("MuxKeepFlowSendProtection(") != std::string::npos,
+                "fail_flow must ask the send-protection policy: a failed flow must not"
+                " keep the retained frames of the flow nor burn the retransmit budget");
+        Require(fail_body.find("keep_frames") == std::string::npos,
+                "fail_flow must not keep the frames of a dead flow");
 
         std::cout << "mux_flow_refusal_contract_test: ok" << std::endl;
         return 0;

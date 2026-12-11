@@ -97,7 +97,12 @@ flow_v2 的 400ms 缺口超时 `fail_flow`(杀单条逻辑流)或 compat 的整�
   也会被单帧组规则丢弃。要覆盖它只能放开单帧组规则,代价是 100% 字节开销。
 - **半关流的发送侧保护**:对端发 FIN 只结束**它**的发送方向,本端可能还有整个响应要发
   (本端 socket 仍可写,写侧只在本地关闭时才封)。因此半关时保留该流的**重传缓冲**与
-  **发送侧 FEC 组**,让响应帧继续受保护;发送侧保护随流一起释放(流失败,或两个方向都结束)。
+  **发送侧 FEC 组**,让响应帧继续受保护。
+  判定收敛在一个纯函数 `MuxKeepFlowSendProtection`(`ppp/app/mux/MuxFlowReleasePolicy.h`):
+  流失败 → 释放;其余(对端半关)→ 保留。
+  本地关闭(`release_connection`)走的是另一条规则:在途帧的序号已经用掉,
+  丢掉重传缓冲会在对端的序号空间留洞,所以**发送侧保护同样保留**,随对端的 ACK
+  或重传预算耗尽而释放(发送侧 FEC 组在下一个封组 tick 后从组表删除)。
   接收侧的 FEC 缓存与待恢复组照常清理(对端不会再发数据)。接收侧半关时
   `seq > last_dsn` 的帧仍然按 `closed_flows_` 丢弃且不回 ACK,既有语义不变。
 - **发送组配额**:每连接的组在封组后立即从组表删除,配额
@@ -177,7 +182,13 @@ FEC 组 entry 上限 255(协议)、每连接发送组 64(只统计在途帧的�
   `vmux_fec_group_bounds_test`(组大小协议上限、按连接成组、奇偶重建、投递锁序、
   流释放不清其他流的组、发送失败计数、陈旧恢复计数、`cmd_fec` 携带 linklayer)、
   `mux_fec_encoder_lock_contract_test`(编码器锁序:封组与 flush 不得持锁跨 post)、
+  `vmux_flow_half_close_protection_test`(半关流的发送侧保护:判定策略、重传缓冲
+  与 FEC 编解码层面的运行时用例、两条释放路径的源码契约)、
   `vmux_reliability_negotiation_test`(协商矩阵与回落)。
+- **半关流保护的覆盖边界**:判定策略(`MuxKeepFlowSendProtection`)、重传缓冲与
+  FEC 编解码都是运行时用例;会话级接线(哪条释放路径问策略、把什么交给
+  `release_flow_reliability_state()`)只能是源码契约——独立测试套件无法实例化
+  `vmux_net` 会话,这一段没有运行时用例。
 - `benchmarks/vmux/`:`reliability-loss-{0.5,2,5}` 与 `fec-loss-2` 场景对照
   `carrier-loss` 基线(0.5%/2%/5% 丢包)。
 - 遥测:`mux.ack.{send,recv,malformed,unexpected}`、`mux.rtx.{send,fast,pto,exhausted,cap}`、
