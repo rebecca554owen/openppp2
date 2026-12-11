@@ -1877,7 +1877,17 @@ namespace vmux {
             // and drops them, including our FIN, which then never gets
             // acknowledged and burns its retransmit budget. The counter lives
             // as long as the socket does (release_connection erases it).
-            release_flow_reliability_state(connection_id);
+            //
+            // The same holds for the send-side protection: the peer closed
+            // ITS send direction, ours is still open. The response frames we
+            // send from now on need the retransmit buffer and the send-side
+            // FEC group of this flow. Releasing them here left the response
+            // of a half-closed flow with neither protection, and the frames
+            // the peer never received were silently dropped instead of being
+            // retransmitted.
+            const ppp::app::mux::MuxFlowSendRelease release{ true, false, false };
+            release_flow_reliability_state(connection_id,
+                ppp::app::mux::MuxKeepFlowSendProtection(release));
         }
     }
 
@@ -3266,15 +3276,20 @@ namespace vmux {
             return;
         }
 
-        // The send-side group of a released flow is dropped as well: its
-        // frames are dead, and a parity that covers them could not be
-        // recovered by the peer any more.
+        // The send-side group of a released flow follows the same rule as the
+        // retransmit buffer: it is dropped when the flow is dead (the frames
+        // are gone and a parity that covers them could not be recovered by
+        // the peer any more), and it survives while the flow may still send.
+        // A group that survives is sealed -- and its table entry dropped --
+        // by the next maintenance tick, so it cannot leak.
         //
         // The encoder lock is taken here, OUTSIDE the receive lock below:
-        // the reverse order would add a fec_rx_mutex_ -> fec_encoder_mutex_
-        // edge, and the recovery delivery already walks that edge in the
-        // other direction.
-        fec_release_tx_group(connection_id);
+        // that keeps the release path from adding the reverse
+        // fec_encoder_mutex_ -> fec_rx_mutex_ edge (see the lock order note
+        // below).
+        if (!keep_frames) {
+            fec_release_tx_group(connection_id);
+        }
 
         // The FEC receive state is shared between the session strand and the
         // carrier strands that feed it: fec_note_received() mutates the same
@@ -3283,13 +3298,19 @@ namespace vmux {
         // and corrupt it (the production SIGSEGV landed inside the table's own
         // find()).
         //
-        // No lock-order inversion: fec_note_received() holds the lock only for
-        // in-memory work and never waits for the session strand while
-        // holding it. The mutex is recursive, so nesting is safe.
+        // The mutex is recursive, so nesting is safe.
+        //
+        // Lock order: the receive path holds fec_rx_mutex_ and can reach
+        // fec_encoder_mutex_ -- an acknowledgement drains the transmit path
+        // into fec_note_sent(), which takes the encoder lock. That edge
+        // (fec_rx_mutex_ -> fec_encoder_mutex_) is the ONLY one between the
+        // two FEC locks: nothing takes the encoder lock and then the receive
+        // lock, so there is no deadlock today. A new encoder -> receive edge
+        // would deadlock against it.
         //
         // The encoder lock is NOT taken while this one is held: the release
         // path drops the send-side group of the connection BEFORE it takes
-        // fec_rx_mutex_ (see above), so the two locks are never nested.
+        // fec_rx_mutex_ (see above).
         {
             std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
             for (vmux::list<uint64_t>::iterator it = fec_frame_cache_order_.begin(); it != fec_frame_cache_order_.end();) {
@@ -3612,11 +3633,16 @@ namespace vmux {
             }
 
             // The recovered frames are collected here and delivered BELOW the
-            // lock: the delivery re-enters this path, can release the flow
-            // (which erases the FEC group list the traversal walks) and can
-            // send an ACK, which drains the transmit path and takes the
-            // encoder lock. Holding fec_rx_mutex_ across the delivery would
-            // add the fec_rx_mutex_ -> fec_encoder_mutex_ edge.
+            // lock: the delivery re-enters this path and can release the flow
+            // (which erases the FEC group list the traversal walks).
+            //
+            // Lock order: this path holds fec_rx_mutex_ and the delivery can
+            // send an ACK, which drains the transmit path into
+            // fec_note_sent() and takes fec_encoder_mutex_. That is the
+            // fec_rx_mutex_ -> fec_encoder_mutex_ edge, and it is the only one
+            // between the two FEC locks -- nothing takes the encoder lock and
+            // then the receive lock, so there is no deadlock today. A new
+            // encoder -> receive edge would deadlock against this one.
             recovered_frames = fec_try_recover_groups(connection_id, seq, now);
         }
 

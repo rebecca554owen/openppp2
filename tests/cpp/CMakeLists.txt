@@ -693,6 +693,13 @@ openppp2_add_cpp_test(vmux_qa001_write_failure_test SOURCES
     vmux_qa001_write_failure_test.cpp)
 openppp2_add_cpp_test(vmux_qa001_fec_race_test SOURCES
     vmux_qa001_fec_race_test.cpp)
+# A half-closed flow (the peer sent its FIN, ours is still open) has to keep
+# the send-side protection: the response frames need the retransmit buffer
+# and the send-side FEC group of the flow.
+openppp2_add_cpp_test(vmux_flow_half_close_protection_test SOURCES
+    vmux_flow_half_close_protection_test.cpp)
+target_compile_definitions(vmux_flow_half_close_protection_test PRIVATE
+    OPENPPP2_SOURCE_ROOT="${OPENPPP2_ROOT}")
 # The FEC group bounds and the FEC group lifecycle: the group size has to
 # stay inside the protocol limit on both ends, releasing a flow must not
 # destroy the groups of the other flows, and the recovered frames must leave
