@@ -693,6 +693,14 @@ openppp2_add_cpp_test(vmux_qa001_write_failure_test SOURCES
     vmux_qa001_write_failure_test.cpp)
 openppp2_add_cpp_test(vmux_qa001_fec_race_test SOURCES
     vmux_qa001_fec_race_test.cpp)
+# The FEC group bounds and the FEC group lifecycle: the group size has to
+# stay inside the protocol limit on both ends, releasing a flow must not
+# destroy the groups of the other flows, and the recovered frames must leave
+# the receive lock before they are delivered.
+openppp2_add_cpp_test(vmux_fec_group_bounds_test SOURCES
+    vmux_fec_group_bounds_test.cpp)
+target_compile_definitions(vmux_fec_group_bounds_test PRIVATE
+    OPENPPP2_SOURCE_ROOT="${OPENPPP2_ROOT}")
 openppp2_add_cpp_test(vmux_qa001_ack_malicious_test SOURCES
     vmux_qa001_ack_malicious_test.cpp)
 openppp2_add_cpp_test(mux_transport_adapter_test SOURCES

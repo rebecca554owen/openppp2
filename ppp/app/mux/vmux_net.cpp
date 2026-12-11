@@ -551,7 +551,9 @@ namespace vmux {
             srtt_ms_ = 0;
             {
                 std::lock_guard<std::mutex> enc_scope(fec_encoder_mutex_);
-                fec_encoder_.Reset(now_tick());
+                fec_tx_groups_.clear();
+                fec_pending_payloads_.clear();
+                fec_pending_bytes_ = 0;
                 fec_flush_due_ = false;
             }
             {
@@ -1005,7 +1007,8 @@ namespace vmux {
             }
 
             out = std::move(fx.queue.front());
-            fx.queue.pop_front();            fx.visit_count++;
+            fx.queue.pop_front();
+            fx.visit_count++;
             const size_t nbytes = out.length > 0 ? (size_t)out.length : 0;
             if (nbytes <= fx.bytes) {
                 fx.bytes -= nbytes;
@@ -1480,7 +1483,7 @@ namespace vmux {
         // Reliability control frames are unordered in both modes: handle them
         // inline before any sequence-space reasoning (they carry seq=0).
         if (is_reliability_control(h->cmd)) {
-            if (!packet_input(h->cmd, (Byte*)h, length, now, owner)) {
+            if (!packet_input(h->cmd, (Byte*)h, length, now, owner, linklayer)) {
                 ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::ProtocolPacketActionInvalid);
                 return false;
             }
@@ -1492,7 +1495,7 @@ namespace vmux {
 
         uint32_t seq = ntohl(h->seq);
         if (status_.rx_ack_ == seq) {
-                if (packet_input(h->cmd, (Byte*)h, length, now, owner)) {
+                if (packet_input(h->cmd, (Byte*)h, length, now, owner, linklayer)) {
                     status_.rx_ack_++;
                 }
                 else {
@@ -1510,7 +1513,7 @@ namespace vmux {
 
                     note_flow_unbuffered(static_cast<size_t>(i.length));
 
-                    if (packet_input(p->cmd, (Byte*)p, i.length, now, i.buffer)) {
+                    if (packet_input(p->cmd, (Byte*)p, i.length, now, i.buffer, linklayer)) {
                         status_.rx_ack_++;
                     }
                     else {
@@ -1647,7 +1650,7 @@ namespace vmux {
     /**
      * @brief Dispatches an incoming vmux command frame to its handler.
      */
-    bool vmux_net::packet_input(Byte cmd, Byte* buffer, int buffer_size, uint64_t now, const std::shared_ptr<Byte>& owner) noexcept {
+    bool vmux_net::packet_input(Byte cmd, Byte* buffer, int buffer_size, uint64_t now, const std::shared_ptr<Byte>& owner, const vmux_linklayer_ptr& linklayer) noexcept {
         buffer_size -= sizeof(vmux_hdr);
         if (buffer_size < 0) {
             ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::ProtocolFrameInvalid);
@@ -1734,7 +1737,10 @@ namespace vmux {
             active(now);
         }
         elif(cmd == cmd_fec) {
-            packet_input_fec(NULLPTR, buffer, buffer_size, now);
+            // The linklayer the parity arrived on is handed on: a frame that
+            // is recovered from it enters the reorder buffer on that carrier,
+            // and the carrier backpressure has to know about it.
+            packet_input_fec(linklayer, buffer, buffer_size, now);
             active(now);
         }
         else {
@@ -2095,7 +2101,7 @@ namespace vmux {
 
         // Control frames are not gated by any per-flow DSN; handle them inline.
         if (is_session_control(cmd) || is_connection_control(cmd) || is_reliability_control(cmd)) {
-            if (!packet_input(cmd, (Byte*)h, length, now, owner)) {
+            if (!packet_input(cmd, (Byte*)h, length, now, owner, linklayer)) {
                 ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::ProtocolPacketActionInvalid);
                 return false;
             }
@@ -2431,6 +2437,11 @@ namespace vmux {
             const int fec_group = AppConfiguration->mux.fec.group;
             const int fec_flush = AppConfiguration->mux.fec.flush;
             fec_group_k_ = (fec_group > 0) ? fec_group : PPP_MUX_FEC_GROUP;
+            if (fec_group_k_ > PPP_MUX_FEC_MAX_GROUP) {
+                // The entry count of a group travels in one byte: a bigger
+                // group could not be encoded at all.
+                fec_group_k_ = PPP_MUX_FEC_MAX_GROUP;
+            }
             fec_flush_ms_ = (fec_flush > 0) ? (uint64_t)fec_flush : (uint64_t)PPP_MUX_FEC_FLUSH;
         }
 
@@ -3170,8 +3181,15 @@ namespace vmux {
             bool flush_needed = false;
             {
                 std::lock_guard<std::mutex> scope(fec_encoder_mutex_);
-                flush_needed = fec_on_ && fec_encoder_.count() > 0 &&
-                    (fec_flush_due_ || (now - fec_encoder_.first_add_tick()) >= fec_flush_ms_);
+                bool aged = false;
+                for (vmux::unordered_map<uint32_t, fec_tx_group>::iterator git = fec_tx_groups_.begin(); git != fec_tx_groups_.end(); ++git) {
+                    if (git->second.fec_encoder_.count() > 0 &&
+                        (now - git->second.first_add_tick_) >= fec_flush_ms_) {
+                        aged = true;
+                        break;
+                    }
+                }
+                flush_needed = fec_on_ && (fec_flush_due_ || aged);
             }
             if (flush_needed) {
                 // fec_flush_due_ is cleared by fec_flush_group() under the
@@ -3237,20 +3255,41 @@ namespace vmux {
                 }
             }
         }
-        if (!fec_on_ || keep_frames) {
+        // The FEC receive state is cleaned INDEPENDENTLY of keep_frames.
+        // keep_frames protects the RETRANSMIT buffer: the peer may still
+        // retransmit the frames of a released flow, and their sequence numbers
+        // were already spent. It says nothing about the FEC receive state,
+        // and the old early return (\"!fec_on_ || keep_frames\") skipped both:
+        // a locally released flow left its cached frames and its pending
+        // groups behind for ever.
+        if (!fec_on_) {
             return;
         }
 
-        // The FEC receive state is shared with the carrier strands:
-        // fec_note_received() mutates the same frame cache and group tables
-        // from a carrier strand, under fec_rx_mutex_. Releasing a flow's
-        // frames has to take the same lock, otherwise the session strand and
-        // a carrier strand mutate one hash table concurrently and corrupt it
-        // (the production SIGSEGV landed inside the table's own find()).
+        // The send-side group of a released flow is dropped as well: its
+        // frames are dead, and a parity that covers them could not be
+        // recovered by the peer any more.
+        //
+        // The encoder lock is taken here, OUTSIDE the receive lock below:
+        // the reverse order would add a fec_rx_mutex_ -> fec_encoder_mutex_
+        // edge, and the recovery delivery already walks that edge in the
+        // other direction.
+        fec_release_tx_group(connection_id);
+
+        // The FEC receive state is shared between the session strand and the
+        // carrier strands that feed it: fec_note_received() mutates the same
+        // frame cache and group tables that this release path walks. Both take
+        // fec_rx_mutex_, otherwise the two mutate one hash table concurrently
+        // and corrupt it (the production SIGSEGV landed inside the table's own
+        // find()).
         //
         // No lock-order inversion: fec_note_received() holds the lock only for
         // in-memory work and never waits for the session strand while
         // holding it. The mutex is recursive, so nesting is safe.
+        //
+        // The encoder lock is NOT taken while this one is held: the release
+        // path drops the send-side group of the connection BEFORE it takes
+        // fec_rx_mutex_ (see above), so the two locks are never nested.
         {
             std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
             for (vmux::list<uint64_t>::iterator it = fec_frame_cache_order_.begin(); it != fec_frame_cache_order_.end();) {
@@ -3266,20 +3305,50 @@ namespace vmux {
                     ++it;
                 }
             }
+
+            // The pending groups lose ONLY the entries of this connection.
+            // Erasing the whole group dropped the parity that covered the
+            // OTHER connections in it, so closing one flow silently disabled
+            // the single-loss recovery of every other flow in the group.
             for (vmux::list<fec_rx_group>::iterator it = fec_groups_.begin(); it != fec_groups_.end();) {
-                bool references = false;
-                for (const ppp::app::mux::MuxFecFrameId& id : it->view.entries) {
-                    if (id.connection_id == connection_id) {
-                        references = true;
-                        break;
+                fec_rx_group& group = *it;
+
+                bool changed = false;
+                for (size_t i = 0; i < group.view.entries.size();) {
+                    if (group.view.entries[i].connection_id == connection_id) {
+                        const std::ptrdiff_t at = (std::ptrdiff_t)i;
+                        group.view.entries.erase(group.view.entries.begin() + at);
+                        group.frames.erase(group.frames.begin() + at);
+                        group.lengths.erase(group.lengths.begin() + at);
+                        changed = true;
+                        continue;
                     }
+                    ++i;
                 }
-                if (references) {
-                    it = fec_groups_.erase(it);
-                }
-                else {
+                if (!changed) {
                     ++it;
+                    continue;
                 }
+
+                if (group.view.entries.empty()) {
+                    fec_release_group_references(group);
+                    it = fec_groups_.erase(it);
+                    continue;
+                }
+
+                // The old parity covered the removed entries: rebuild it over
+                // the frames that are left. When a frame of the group never
+                // arrived the parity cannot be recomputed, and the group is
+                // dropped -- but only that group, never the groups of the
+                // other connections.
+                if (!fec_rebuild_group_parity(group)) {
+                    ppp::telemetry::Count("mux.fec.group.unrecoverable", 1);
+                    fec_release_group_references(group);
+                    it = fec_groups_.erase(it);
+                    continue;
+                }
+
+                ++it;
             }
         }
     }
@@ -3297,16 +3366,148 @@ namespace vmux {
             return; // Parity covers reliable data frames only.
         }
 
+        const uint32_t connection_id = ntohl(h->connection_id);
+        const uint32_t sequence = ntohl(h->seq);
+
         std::lock_guard<std::mutex> scope(fec_encoder_mutex_);
-        if (fec_encoder_.count() == 0) {
-            fec_encoder_.Reset(now);
+
+        // One group per connection: a group covers the frames of a single
+        // flow, so releasing a flow never invalidates the parity of another
+        // flow's group.
+        vmux::unordered_map<uint32_t, fec_tx_group>::iterator git = fec_tx_groups_.find(connection_id);
+        if (git == fec_tx_groups_.end()) {
+            if (fec_tx_groups_.size() >= (size_t)PPP_MUX_FEC_MAX_GROUPS) {
+                // The quota counts the connections that have frames in
+                // flight. A group that holds no frame any more must not keep
+                // a slot of the table: otherwise 64 connections that merely
+                // passed through would switch the FEC off for every
+                // connection that comes after them.
+                for (vmux::unordered_map<uint32_t, fec_tx_group>::iterator it = fec_tx_groups_.begin(); it != fec_tx_groups_.end();) {
+                    if (it->second.fec_encoder_.count() == 0) {
+                        it = fec_tx_groups_.erase(it);
+                        continue;
+                    }
+                    ++it;
+                }
+            }
+            if (fec_tx_groups_.size() >= (size_t)PPP_MUX_FEC_MAX_GROUPS) {
+                ppp::telemetry::Count("mux.fec.group.capped", 1);
+                return; // Bound the number of tracked connections (DoS bound).
+            }
+            git = fec_tx_groups_.emplace(connection_id, fec_tx_group()).first;
         }
-        fec_encoder_.Add(ntohl(h->connection_id), ntohl(h->seq), packet.get(), packet_length);
-        if (fec_encoder_.count() >= fec_group_k_) {
-            // Defer emission to the maintenance tick: fec_note_sent runs inside
-            // the transmit drain, where re-entering the scheduler would corrupt it.
+
+        fec_tx_group& group = git->second;
+        if (group.fec_encoder_.count() == 0) {
+            group.fec_encoder_.Reset(now);
+            group.first_add_tick_ = now;
+        }
+        group.fec_encoder_.Add(connection_id, sequence, packet.get(), packet_length);
+
+        if (group.fec_encoder_.count() >= fec_group_k_) {
+            // The group is full: seal it NOW. The entry count of a group
+            // travels in one byte, so a group that kept growing could not be
+            // encoded at all -- and the encoder stayed stuck with it forever
+            // (every flush failed, every frame grew the group by another
+            // entry, and the memory grew without bound).
+            //
+            // The emission itself is still deferred to the maintenance tick:
+            // fec_note_sent runs inside the transmit drain, where re-entering
+            // the scheduler would corrupt it.
+            fec_seal_tx_group(connection_id, now);
             fec_flush_due_ = true;
         }
+    }
+
+    /**
+     * @brief Seals the send-side group of one connection.
+     * @details Builds the parity payload of the group and queues it for the
+     *          maintenance tick. Called with fec_encoder_mutex_ held.
+     */
+    bool vmux_net::fec_seal_tx_group(uint32_t connection_id, uint64_t now) noexcept {
+        vmux::unordered_map<uint32_t, fec_tx_group>::iterator git = fec_tx_groups_.find(connection_id);
+        if (git == fec_tx_groups_.end()) {
+            return false;
+        }
+
+        fec_tx_group& group = git->second;
+        if (group.fec_encoder_.count() == 0) {
+            // The group is empty: drop the table entry (the quota of the
+            // tracked groups has to be shared by the connections that have
+            // frames in flight).
+            fec_tx_groups_.erase(git);
+            return false;
+        }
+
+        std::vector<std::uint8_t> payload;
+        bool sealed = false;
+
+        if (group.fec_encoder_.count() >= PPP_MUX_FEC_MIN_GROUP) {
+            const int payload_cap = (int)group.fec_encoder_.MaxPayloadSize();
+            if (payload_cap > 0) {
+                payload.resize((std::size_t)payload_cap);
+                const int payload_len = group.fec_encoder_.Build(payload.data(), payload_cap);
+                if (payload_len > 0) {
+                    payload.resize((std::size_t)payload_len);
+                    sealed = true;
+                }
+                else {
+                    // The group cannot be encoded: reset it anyway. Returning
+                    // without the reset left the encoder stuck with a group
+                    // that could never be flushed, and every later frame grew
+                    // it further.
+                    ppp::telemetry::Count("mux.fec.encode.failed", 1);
+                }
+            }
+        }
+        // A group of a single frame is not sealed: its parity would be a
+        // verbatim copy of that frame, so the bandwidth overhead would be 100%
+        // for a group that protects nothing the retransmission does not
+        // already cover. The group is dropped; its frame stays
+        // retransmit-protected.
+
+        // Reset inside the same critical section: a frame added between the
+        // build and the reset would be wiped without ever having been covered
+        // by parity.
+        group.fec_encoder_.Reset(now);
+        group.first_add_tick_ = now;
+
+        // The group is empty now, so the table entry goes with it. Keeping it
+        // would spend a slot of PPP_MUX_FEC_MAX_GROUPS for the rest of the
+        // session: the quota has to count the connections that have frames in
+        // flight, not the connections that ever had one.
+        fec_tx_groups_.erase(git);
+
+        if (!sealed) {
+            return false;
+        }
+
+        // Bound the queue: the oldest parity is dropped. The frames it
+        // covered stay retransmit-protected. The bound has to hold every
+        // parity of one tick: the groups of all the tracked connections can
+        // be sealed within the same tick, and a parity that is dropped here
+        // costs its whole group its single-loss recovery.
+        while (!fec_pending_payloads_.empty() &&
+            (fec_pending_payloads_.size() >= (std::size_t)PPP_MUX_FEC_MAX_PENDING ||
+                fec_pending_bytes_ + payload.size() > (std::size_t)PPP_MUX_FEC_PENDING_BYTES)) {
+            fec_pending_bytes_ -= fec_pending_payloads_.front().size();
+            fec_pending_payloads_.erase(fec_pending_payloads_.begin());
+            ppp::telemetry::Count("mux.fec.send.dropped", 1);
+        }
+        fec_pending_bytes_ += payload.size();
+        fec_pending_payloads_.push_back(std::move(payload));
+        fec_flush_due_ = true;
+        return true;
+    }
+
+    /**
+     * @brief Drops the send-side FEC group of a released connection.
+     * @details The frames of a released flow are dead: a parity that covers
+     *          them could not be recovered by the peer any more.
+     */
+    void vmux_net::fec_release_tx_group(uint32_t connection_id) noexcept {
+        std::lock_guard<std::mutex> scope(fec_encoder_mutex_);
+        fec_tx_groups_.erase(connection_id);
     }
 
     void vmux_net::fec_flush_group() noexcept {
@@ -3317,47 +3518,71 @@ namespace vmux {
         // drains the tx path (post_internal -> process_tx_all_packets ->
         // tx_send_on -> underlyin_sent -> fec_note_sent), which re-enters this
         // same non-recursive mutex and would self-deadlock.
-        std::shared_ptr<Byte> packet;
-        int payload_len = 0;
+        std::vector<std::vector<std::uint8_t>> payloads;
 
         {
             std::lock_guard<std::mutex> scope(fec_encoder_mutex_);
-
-            if (fec_encoder_.count() == 0) {
-                return;
-            }
 
             if (!fec_on_ || !base_.established_) {
                 return;
             }
 
             const uint64_t now = now_tick();
-            const int payload_cap = (int)fec_encoder_.MaxPayloadSize();
 
-            packet = make_byte_array((int)sizeof(vmux_hdr) + payload_cap);
-            if (NULLPTR == packet) {
-                return;
+            // Seal the groups that aged out. A group that filled up was
+            // already sealed when it reached K frames; its payload waits in
+            // the queue below.
+            //
+            // The connection ids are collected first: the seal drops the
+            // table entry of the group it seals, and an iterator into that
+            // table would not survive it.
+            std::vector<uint32_t> aged;
+            for (vmux::unordered_map<uint32_t, fec_tx_group>::iterator git = fec_tx_groups_.begin(); git != fec_tx_groups_.end(); ++git) {
+                fec_tx_group& group = git->second;
+                if (group.fec_encoder_.count() == 0) {
+                    continue;
+                }
+                if ((now - group.first_add_tick_) < fec_flush_ms_) {
+                    continue;
+                }
+                aged.push_back(git->first);
+            }
+            for (std::vector<uint32_t>::iterator it = aged.begin(); it != aged.end(); ++it) {
+                fec_seal_tx_group(*it, now);
             }
 
-            payload_len = fec_encoder_.Build(packet.get() + sizeof(vmux_hdr), payload_cap);
-            if (payload_len <= 0) {
-                return;
-            }
-
-            // Reset inside the same critical section: a frame added between
-            // Build and Reset would otherwise be wiped without ever having
-            // been covered by parity.
-            fec_encoder_.Reset(now);
+            payloads.swap(fec_pending_payloads_);
+            fec_pending_bytes_ = 0;
             fec_flush_due_ = false;
         }
 
-        vmux_hdr* h = (vmux_hdr*)packet.get();
-        h->cmd = cmd_fec;
-        h->connection_id = htonl(0);
+        for (std::vector<std::uint8_t>& payload : payloads) {
+            if (payload.empty()) {
+                continue;
+            }
 
-        PostInternalAsynchronousCallback null_ac;
-        if (post_internal(packet, (int)sizeof(vmux_hdr) + payload_len, false, null_ac)) {
-            ppp::telemetry::Count("mux.fec.send", 1);
+            const int packet_length = (int)sizeof(vmux_hdr) + (int)payload.size();
+            std::shared_ptr<Byte> packet = make_byte_array(packet_length);
+            if (NULLPTR == packet) {
+                ppp::telemetry::Count("mux.fec.send.failed", 1);
+                continue;
+            }
+
+            memcpy(packet.get() + sizeof(vmux_hdr), payload.data(), payload.size());
+            vmux_hdr* h = (vmux_hdr*)packet.get();
+            h->cmd = cmd_fec;
+            h->connection_id = htonl(0);
+
+            PostInternalAsynchronousCallback null_ac;
+            if (post_internal(packet, packet_length, false, null_ac)) {
+                ppp::telemetry::Count("mux.fec.send", 1);
+            }
+            else {
+                // The parity never left the session: the frames it covers fall
+                // back to the ACK-driven retransmission. Count it, or a lost
+                // parity is indistinguishable from a working FEC.
+                ppp::telemetry::Count("mux.fec.send.failed", 1);
+            }
         }
     }
 
@@ -3365,39 +3590,190 @@ namespace vmux {
         if (!fec_on_ || NULLPTR == buffer || length < (int)sizeof(vmux_hdr)) {
             return;
         }
-        std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
 
-        // Cache the frame for later single-loss recovery (bounded FIFO).
-        const uint64_t key = ppp::app::mux::MuxRetransmitBuffer::Key(connection_id, seq);
-        if (fec_frame_cache_.find(key) == fec_frame_cache_.end()) {
-            const size_t entry_cap = (size_t)PPP_MUX_FEC_WINDOW_GROUPS * (size_t)std::max(1, fec_group_k_);
-            while (!fec_frame_cache_order_.empty() &&
-                (fec_frame_cache_bytes_ + (size_t)length > (size_t)PPP_MUX_FEC_CACHE_BYTES ||
-                    fec_frame_cache_.size() >= entry_cap)) {
-                const uint64_t victim = fec_frame_cache_order_.front();
-                fec_frame_cache_order_.pop_front();
-                vmux::unordered_map<uint64_t, fec_cached_frame>::iterator vit = fec_frame_cache_.find(victim);
-                if (vit != fec_frame_cache_.end()) {
-                    fec_frame_cache_bytes_ -= (size_t)vit->second.length;
-                    fec_frame_cache_.erase(vit);
-                }
+        std::vector<std::pair<std::shared_ptr<Byte>, int>> recovered_frames;
+
+        {
+            std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
+
+            // Cache the frame for later single-loss recovery (bounded).
+            const uint64_t key = ppp::app::mux::MuxRetransmitBuffer::Key(connection_id, seq);
+            if (fec_frame_cache_.find(key) == fec_frame_cache_.end()) {
+                fec_evict_rx_cache((size_t)length, now);
+
+                fec_cached_frame cached;
+                cached.buffer = buffer;
+                cached.length = length;
+                cached.tick = now;
+                cached.refs = 0;
+                fec_frame_cache_.emplace(key, cached);
+                fec_frame_cache_order_.emplace_back(key);
+                fec_frame_cache_bytes_ += (size_t)length;
             }
 
-            fec_cached_frame cached;
-            cached.buffer = buffer;
-            cached.length = length;
-            fec_frame_cache_.emplace(key, cached);
-            fec_frame_cache_order_.emplace_back(key);
-            fec_frame_cache_bytes_ += (size_t)length;
+            // The recovered frames are collected here and delivered BELOW the
+            // lock: the delivery re-enters this path, can release the flow
+            // (which erases the FEC group list the traversal walks) and can
+            // send an ACK, which drains the transmit path and takes the
+            // encoder lock. Holding fec_rx_mutex_ across the delivery would
+            // add the fec_rx_mutex_ -> fec_encoder_mutex_ edge.
+            recovered_frames = fec_try_recover_groups(connection_id, seq, now);
         }
 
-        // The recovered frames are delivered after the group traversal has
-        // finished. Delivery re-enters this path and can release the flow,
-        // which erases the FEC group list while the traversal is holding an
-        // iterator into it.
-        const std::vector<std::pair<std::shared_ptr<Byte>, int>> recovered_frames =
-            fec_try_recover_groups(connection_id, seq, now);
         deliver_recovered_frames(linklayer, recovered_frames, now);
+    }
+
+    /**
+     * @brief Evicts the receive-side cached frames that no pending group needs.
+     * @details The parity of a group arrives AFTER the frames it covers, so
+     *          the frames that are younger than the parity window are exactly
+     *          the ones a pending parity still needs. The plain FIFO order
+     *          dropped them first under sustained throughput: the group was
+     *          built with more than one frame missing and could never be
+     *          recovered.
+     */
+    void vmux_net::fec_evict_rx_cache(size_t incoming_length, uint64_t now) noexcept {
+        std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
+
+        // The entry bound follows the PROTOCOL maximum, not the local K:
+        // the peer may group more frames than this side does, and the frames
+        // of its groups have to survive until their parity arrives. The byte
+        // budget below is the real bound.
+        const size_t entry_cap = (size_t)PPP_MUX_FEC_WINDOW_GROUPS * (size_t)PPP_MUX_FEC_MAX_GROUP;
+        const size_t soft_budget = (size_t)PPP_MUX_FEC_CACHE_BYTES;
+        const size_t hard_budget = (size_t)PPP_MUX_FEC_CACHE_HARD_BYTES;
+
+        // The parity of a group is emitted at most one flush window after the
+        // group's first frame, so a frame younger than this horizon may still
+        // be covered by a parity that is on its way.
+        const uint64_t horizon = (uint64_t)fec_flush_ms_ * 2 + 100;
+
+        for (;;) {
+            const bool over_soft = (fec_frame_cache_bytes_ + incoming_length > soft_budget) ||
+                (fec_frame_cache_.size() >= entry_cap);
+            const bool over_hard = (fec_frame_cache_bytes_ + incoming_length > hard_budget);
+            if (!over_soft && !over_hard) {
+                break;
+            }
+
+            // The oldest frame that no pending parity can need any more:
+            //   - a frame a pending group already holds: the group keeps its
+            //     own copy of it, so the cache copy is redundant;
+            //   - a frame whose parity can no longer arrive: its parity was
+            //     emitted at most one flush window after the group started.
+            // A frame that is neither is the one a pending parity may still
+            // cover, and it must survive until that parity arrives.
+            uint64_t victim = 0;
+            bool found = false;
+            for (vmux::list<uint64_t>::iterator it = fec_frame_cache_order_.begin(); it != fec_frame_cache_order_.end(); ++it) {
+                vmux::unordered_map<uint64_t, fec_cached_frame>::iterator cit = fec_frame_cache_.find(*it);
+                if (cit == fec_frame_cache_.end()) {
+                    continue;
+                }
+                if (!ppp::app::mux::MuxFecFrameEvictable(
+                    cit->second.refs > 0, (uint64_t)(now - cit->second.tick), horizon)) {
+                    continue; // Protected: a pending parity may still cover it.
+                }
+                victim = *it;
+                found = true;
+                break;
+            }
+
+            if (!found) {
+                if (!over_hard) {
+                    // Everything that is left is still needed: the cache may
+                    // exceed the soft budget until the pending parities arrive.
+                    break;
+                }
+
+                // Hard ceiling: drop the oldest frame even when it is still
+                // protected. The frames it covered fall back to the
+                // ACK-driven retransmission.
+                for (vmux::list<uint64_t>::iterator it = fec_frame_cache_order_.begin(); it != fec_frame_cache_order_.end(); ++it) {
+                    if (fec_frame_cache_.find(*it) != fec_frame_cache_.end()) {
+                        victim = *it;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    break;
+                }
+                ppp::telemetry::Count("mux.fec.evict.forced", 1);
+            }
+
+            vmux::unordered_map<uint64_t, fec_cached_frame>::iterator vit = fec_frame_cache_.find(victim);
+            if (vit != fec_frame_cache_.end()) {
+                fec_frame_cache_bytes_ -= (size_t)vit->second.length;
+                fec_frame_cache_.erase(vit);
+            }
+            for (vmux::list<uint64_t>::iterator it = fec_frame_cache_order_.begin(); it != fec_frame_cache_order_.end(); ++it) {
+                if (*it == victim) {
+                    fec_frame_cache_order_.erase(it);
+                    break;
+                }
+            }
+        }
+    }
+
+    /**
+     * @brief Releases the cache reference a pending group holds on one frame.
+     */
+    void vmux_net::fec_release_cache_reference(uint32_t connection_id, uint32_t seq) noexcept {
+        std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
+        vmux::unordered_map<uint64_t, fec_cached_frame>::iterator cit =
+            fec_frame_cache_.find(ppp::app::mux::MuxRetransmitBuffer::Key(connection_id, seq));
+        if (cit != fec_frame_cache_.end() && cit->second.refs > 0) {
+            cit->second.refs--;
+        }
+    }
+
+    /**
+     * @brief Releases the cache references a pending group holds on its frames.
+     */
+    void vmux_net::fec_release_group_references(const fec_rx_group& group) noexcept {
+        std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
+        for (size_t i = 0; i < group.view.entries.size(); ++i) {
+            if (NULLPTR != group.frames[i]) {
+                fec_release_cache_reference(group.view.entries[i].connection_id, group.view.entries[i].sequence);
+            }
+        }
+    }
+
+    /**
+     * @brief Recomputes the parity of a group whose covered entries changed.
+     * @details The parity of a group covers EVERY entry of the group, so a
+     *          group that lost an entry (its flow was released) cannot use
+     *          the old parity any more.
+     * @return true when the parity was rebuilt; false when a frame of the
+     *         group never arrived and the parity cannot be recomputed.
+     */
+    bool vmux_net::fec_rebuild_group_parity(fec_rx_group& group) noexcept {
+        std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
+
+        std::vector<const std::uint8_t*> frames(group.view.entries.size(), nullptr);
+        std::vector<int> lengths(group.view.entries.size(), 0);
+        int missing = 0;
+        for (size_t i = 0; i < group.view.entries.size(); ++i) {
+            if (NULLPTR == group.frames[i]) {
+                missing++;
+                continue;
+            }
+            frames[i] = group.frames[i].get();
+            lengths[i] = group.lengths[i];
+        }
+        if (missing > 0) {
+            return false;
+        }
+
+        std::vector<std::uint8_t> parity;
+        if (!ppp::app::mux::MuxFecBuildParity(group.view.entries, frames, lengths, parity)) {
+            return false;
+        }
+
+        group.view.parity = std::move(parity);
+        group.missing = 0;
+        return true;
     }
 
     std::vector<std::pair<std::shared_ptr<Byte>, int>> vmux_net::fec_try_recover_groups(uint32_t connection_id, uint32_t seq, uint64_t now) noexcept {
@@ -3424,6 +3800,7 @@ namespace vmux {
                 if (cit != fec_frame_cache_.end()) {
                     group.frames[slot] = cit->second.buffer;
                     group.lengths[slot] = cit->second.length;
+                    cit->second.refs++; // The group holds this frame now.
                     group.missing--;
                 }
             }
@@ -3476,6 +3853,7 @@ namespace vmux {
             }
 
             if (erase_group) {
+                fec_release_group_references(group);
                 git = fec_groups_.erase(git);
             }
             else {
@@ -3499,6 +3877,20 @@ namespace vmux {
                 continue;
             }
             vmux_hdr* rh = (vmux_hdr*)frame.first.get();
+            const uint32_t cid = ntohl(rh->connection_id);
+            const uint32_t seq = ntohl(rh->seq);
+
+            // A recovered frame that lost the race against the original frame
+            // is stale: the original already carried the payload. Both the
+            // window refusal AND the delivery of the original frame returned
+            // true, so the race has to be decided here -- otherwise the
+            // recover_stale counter stayed at zero and the recovery looked
+            // healthy while it raced against the original all the time.
+            if (fec_frame_is_stale(cid, seq)) {
+                ppp::telemetry::Count("mux.fec.recover_stale", 1);
+                continue;
+            }
+
             const bool delivered = (ordering_mode_ == ordering_flow_v2)
                 ? packet_input_flow(linklayer, rh, frame.second, now, frame.first)
                 : packet_input_unorder(linklayer, rh, frame.second, now, frame.first);
@@ -3511,57 +3903,90 @@ namespace vmux {
         }
     }
 
+    /**
+     * @brief True when a recovered frame is already behind the delivery frontier.
+     * @details The delivery frontier is the next sequence the receiver expects.
+     *          A recovered frame behind it was already delivered -- the
+     *          original frame won the race and carried the payload.
+     */
+    bool vmux_net::fec_frame_is_stale(uint32_t connection_id, uint32_t seq) noexcept {
+        if (ordering_mode_ == ordering_flow_v2) {
+            vmux_flow_map::iterator it = flows_.find(connection_id);
+            if (it == flows_.end()) {
+                return true; // The flow is gone: nothing can be delivered any more.
+            }
+            return seq < it->second.flow_rx_next_;
+        }
+
+        return seq < status_.rx_ack_;
+    }
+
     void vmux_net::packet_input_fec(const vmux_linklayer_ptr& linklayer, Byte* buffer, int buffer_size, uint64_t now) noexcept {
         if (!fec_on_) {
             ppp::telemetry::Count("mux.fec.unexpected", 1);
             return;
         }
-        std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
 
-        ppp::app::mux::MuxFecFrameView view;
-        const int max_count = std::max(1, fec_group_k_ * 4);
-        if (!ppp::app::mux::ParseMuxFecFrame((const uint8_t*)buffer, buffer_size, max_count, view)) {
-            ppp::telemetry::Count("mux.fec.malformed", 1);
-            return;
-        }
+        std::vector<std::pair<std::shared_ptr<Byte>, int>> recovered_frames;
 
-        ppp::telemetry::Count("mux.fec.recv", 1);
-        while (fec_groups_.size() >= (size_t)PPP_MUX_FEC_WINDOW_GROUPS) {
-            fec_groups_.pop_front();
-            ppp::telemetry::Count("mux.fec.group.evict", 1);
-        }
+        {
+            std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
 
-        fec_rx_group group;
-        group.frames.resize(view.entries.size());
-        group.lengths.resize(view.entries.size(), 0);
-        group.missing = 0;
-        for (size_t i = 0; i < view.entries.size(); ++i) {
-            const ppp::app::mux::MuxFecFrameId& id = view.entries[i];
-            vmux::unordered_map<uint64_t, fec_cached_frame>::iterator cit =
-                fec_frame_cache_.find(ppp::app::mux::MuxRetransmitBuffer::Key(id.connection_id, id.sequence));
-            if (cit != fec_frame_cache_.end()) {
-                group.frames[i] = cit->second.buffer;
-                group.lengths[i] = cit->second.length;
+            ppp::app::mux::MuxFecFrameView view;
+            // The group size is bounded by the PROTOCOL, not by the local K:
+            // the peer may use a different group size, and a group the peer
+            // built legally must not be refused as a malformed frame. The old
+            // limit (K * 4) dropped every parity of a peer that grouped more
+            // than 4K frames -- which the peer was allowed to do.
+            const int max_count = PPP_MUX_FEC_MAX_GROUP;
+            if (!ppp::app::mux::ParseMuxFecFrame((const uint8_t*)buffer, buffer_size, max_count, view)) {
+                ppp::telemetry::Count("mux.fec.malformed", 1);
+                return;
             }
-            else {
-                group.missing++;
+
+            ppp::telemetry::Count("mux.fec.recv", 1);
+            while (fec_groups_.size() >= (size_t)PPP_MUX_FEC_WINDOW_GROUPS) {
+                fec_release_group_references(fec_groups_.front());
+                fec_groups_.pop_front();
+                ppp::telemetry::Count("mux.fec.group.evict", 1);
+            }
+
+            fec_rx_group group;
+            group.frames.resize(view.entries.size());
+            group.lengths.resize(view.entries.size(), 0);
+            group.missing = 0;
+            for (size_t i = 0; i < view.entries.size(); ++i) {
+                const ppp::app::mux::MuxFecFrameId& id = view.entries[i];
+                vmux::unordered_map<uint64_t, fec_cached_frame>::iterator cit =
+                    fec_frame_cache_.find(ppp::app::mux::MuxRetransmitBuffer::Key(id.connection_id, id.sequence));
+                if (cit != fec_frame_cache_.end()) {
+                    group.frames[i] = cit->second.buffer;
+                    group.lengths[i] = cit->second.length;
+                    cit->second.refs++; // The group holds this frame now.
+                }
+                else {
+                    group.missing++;
+                }
+            }
+            group.view = std::move(view);
+            fec_groups_.emplace_back(std::move(group));
+
+            // Slots were filled from the cache above; evaluate immediately in case
+            // the group is already one frame short (or complete).
+            if (!fec_groups_.empty() && !fec_groups_.back().view.entries.empty()) {
+                const ppp::app::mux::MuxFecFrameId& first = fec_groups_.back().view.entries.front();
+                // Copy the identifiers: the reference points into the group list,
+                // which the recovery may erase.
+                const uint32_t first_cid = first.connection_id;
+                const uint32_t first_seq = first.sequence;
+                recovered_frames = fec_try_recover_groups(first_cid, first_seq, now);
             }
         }
-        group.view = std::move(view);
-        fec_groups_.emplace_back(std::move(group));
 
-        // Slots were filled from the cache above; evaluate immediately in case
-        // the group is already one frame short (or complete).
-        if (!fec_groups_.empty() && !fec_groups_.back().view.entries.empty()) {
-            const ppp::app::mux::MuxFecFrameId& first = fec_groups_.back().view.entries.front();
-            // Copy the identifiers: the reference points into the group list,
-            // which the recovery may erase.
-            const uint32_t first_cid = first.connection_id;
-            const uint32_t first_seq = first.sequence;
-            const std::vector<std::pair<std::shared_ptr<Byte>, int>> recovered_frames =
-                fec_try_recover_groups(first_cid, first_seq, now);
-            deliver_recovered_frames(linklayer, recovered_frames, now);
-        }
+        // The delivery runs OUTSIDE the receive lock: it re-enters this path,
+        // can release the flow (which erases the FEC group list) and can send
+        // an ACK, which drains the transmit path and takes the encoder lock.
+        deliver_recovered_frames(linklayer, recovered_frames, now);
     }
 
     /**

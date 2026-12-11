@@ -557,6 +557,8 @@ namespace vmux {
         static uint64_t                                                             now_tick() noexcept { return ppp::threading::Executors::GetTickCount(); }
 
     private:
+        /** @brief Forward declaration: the receive-side FEC group (defined with the state below). */
+        struct fec_rx_group;
         /** @brief Attach one validated carrier to the scheduling containers. Caller holds syncobj_. */
         bool                                                                        attach_linklayer_locked(
             const IMuxTransportPtr&                                                 connection,
@@ -616,7 +618,7 @@ namespace vmux {
         /** @brief Insert or process out-of-order inbound packet (zero-copy variant when owner is provided). */
         bool                                                                        packet_input_unorder(const vmux_linklayer_ptr& linklayer, vmux_hdr* h, int length, uint64_t now, const std::shared_ptr<Byte>& owner = NULLPTR) noexcept;
         /** @brief Parse and dispatch one inbound vmux command payload (zero-copy variant when owner is provided). */
-        bool                                                                        packet_input(Byte cmd, Byte* buffer, int buffer_size, uint64_t now, const std::shared_ptr<Byte>& owner = NULLPTR) noexcept;
+        bool                                                                        packet_input(Byte cmd, Byte* buffer, int buffer_size, uint64_t now, const std::shared_ptr<Byte>& owner = NULLPTR, const vmux_linklayer_ptr& linklayer = NULLPTR) noexcept;
 
         /** @brief Route inbound payload to target logical connection. */
         void                                                                        packet_input_read(uint32_t connection_id, Byte* buffer, int buffer_size, uint64_t now, const std::shared_ptr<Byte>& owner = NULLPTR) noexcept;
@@ -734,6 +736,27 @@ namespace vmux {
         std::vector<std::pair<std::shared_ptr<Byte>, int>>                          fec_try_recover_groups(uint32_t connection_id, uint32_t seq, uint64_t now) noexcept;
         /** @brief Delivers the frames recovered from the FEC parity groups. */
         void                                                                        deliver_recovered_frames(const vmux_linklayer_ptr& linklayer, const std::vector<std::pair<std::shared_ptr<Byte>, int>>& frames, uint64_t now) noexcept;
+        /** @brief True when a recovered frame is already behind the delivery frontier. */
+        bool                                                                        fec_frame_is_stale(uint32_t connection_id, uint32_t seq) noexcept;
+        /**
+         * @brief Seal the send-side group of one connection.
+         * @details Builds the parity payload of the group and queues it for the
+         *          maintenance tick. The group never grows past K frames: the
+         *          entry count of a group travels in one byte, so a bigger
+         *          group could not be encoded at all.
+         * @return true when a parity payload was queued.
+         */
+        bool                                                                        fec_seal_tx_group(uint32_t connection_id, uint64_t now) noexcept;
+        /** @brief Drop the send-side FEC group of a released connection (its frames are dead). */
+        void                                                                        fec_release_tx_group(uint32_t connection_id) noexcept;
+        /** @brief Evict the receive-side cached frames that no pending group can use any more. */
+        void                                                                        fec_evict_rx_cache(size_t incoming_length, uint64_t now) noexcept;
+        /** @brief Recompute the parity of a group whose covered entries changed. */
+        bool                                                                        fec_rebuild_group_parity(fec_rx_group& group) noexcept;
+        /** @brief Release the cache reference a pending group holds on one frame. */
+        void                                                                        fec_release_cache_reference(uint32_t connection_id, uint32_t seq) noexcept;
+        /** @brief Release the cache references a pending group holds on its frames. */
+        void                                                                        fec_release_group_references(const fec_rx_group& group) noexcept;
 
         /** @brief Process SYN request and create connecting vmux socket state. */
         bool                                                                        process_rx_connecting(std::shared_ptr<vmux_skt>& skt, uint32_t connection_id, const char* host, int host_size) noexcept;
@@ -1010,6 +1033,18 @@ namespace vmux {
         struct fec_cached_frame {
             std::shared_ptr<Byte>                                                 buffer;
             int                                                                   length = 0;
+            uint64_t                                                              tick = 0;    ///< Tick the frame was received (eviction protection window).
+            int                                                                   refs = 0;    ///< Pending groups that hold this frame.
+        };
+        /**
+         * @brief The send-side FEC group of one connection.
+         * @details One group per connection_id: a group covers the frames of a
+         *          single flow, so releasing a flow never invalidates the
+         *          parity of another flow's group.
+         */
+        struct fec_tx_group {
+            ppp::app::mux::MuxFecEncoder                                         fec_encoder_; ///< Running parity of this connection's group.
+            uint64_t                                                            first_add_tick_ = 0; ///< Tick the group's first frame was added.
         };
 
         bool                                                                        reliability_on_ = false;   ///< Negotiated reliability sub-protocol active.
@@ -1038,7 +1073,9 @@ namespace vmux {
         std::vector<uint64_t>                                                       rtx_pending_;       ///< Retransmit-buffer keys scheduled for re-send.
         std::shared_ptr<boost::asio::steady_timer>                                  reliability_timer_; ///< Maintenance timer (ACK delay / PTO / FEC flush).
 
-        ppp::app::mux::MuxFecEncoder                                                fec_encoder_;       ///< Send-side running parity group (strand-affine).
+        vmux::unordered_map<uint32_t, fec_tx_group>                                 fec_tx_groups_;     ///< Send-side parity groups, one per connection_id (encoder lock).
+        std::vector<std::vector<std::uint8_t>>                                     fec_pending_payloads_; ///< Sealed parity payloads waiting for the maintenance tick (encoder lock).
+        size_t                                                                      fec_pending_bytes_ = 0; ///< Byte total of fec_pending_payloads_ (encoder lock).
         vmux::list<fec_rx_group>                                                    fec_groups_;        ///< Receive-side pending parity groups (strand-affine).
         /// FEC state spans the tx scheduler threads (fec_note_sent) and the
         /// strand maintenance tick (fec_flush_group), so both sides need locks;

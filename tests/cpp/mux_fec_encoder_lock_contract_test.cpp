@@ -235,20 +235,39 @@ int main() {
 
         // (2) Build and Reset must share one critical section, otherwise a
         //     frame added between them is dropped without parity coverage.
+        //     The build and the reset of one group live in fec_seal_tx_group()
+        //     now: a group is sealed when it reaches K frames, and the flush
+        //     seals the groups that aged out. The seal runs with the encoder
+        //     lock HELD BY ITS CALLER (the mutex is not recursive), so the
+        //     seal itself must not take the lock again, and every call site
+        //     must sit inside the caller's encoder-lock range.
         {
-            const std::vector<Range> locks = EncoderLockRanges(flush);
-            const std::vector<size_t> resets = AllOffsets(flush, "fec_encoder_.Reset(");
-            Require(!resets.empty(), "fec_flush_group() must reset the encoder");
-            for (size_t pos : resets) {
-                Require(IsInside(locks, pos),
-                    "fec_flush_group() resets the encoder outside fec_encoder_mutex_: a frame "
-                    "added between Build() and Reset() would be wiped without parity coverage");
-            }
-            const std::vector<size_t> builds = AllOffsets(flush, "fec_encoder_.Build(");
-            Require(!builds.empty(), "fec_flush_group() must build the parity");
-            for (size_t pos : builds) {
-                Require(IsInside(locks, pos),
-                    "fec_flush_group() builds the parity outside fec_encoder_mutex_");
+            const std::string seal = CleanBody(raw, "bool vmux_net::fec_seal_tx_group(");
+            Require(!seal.empty(), "fec_seal_tx_group() not found in vmux_net.cpp");
+            Require(seal.find("fec_encoder_.Build(") != std::string::npos,
+                "fec_seal_tx_group() must build the parity");
+            Require(seal.find("fec_encoder_.Reset(") != std::string::npos,
+                "fec_seal_tx_group() must reset the encoder");
+            Require(seal.find("lock_guard") == std::string::npos,
+                "fec_seal_tx_group() must not take fec_encoder_mutex_ itself: it runs with the "
+                "lock held by its caller and the mutex is not recursive");
+
+            const char* const callers[] = {
+                "void vmux_net::fec_note_sent(",
+                "void vmux_net::fec_flush_group() noexcept {",
+            };
+            for (const char* caller : callers) {
+                const std::string body = CleanBody(raw, caller);
+                Require(!body.empty(), std::string(caller).append(" not found in vmux_net.cpp").c_str());
+                const std::vector<Range> locks = EncoderLockRanges(body);
+                const std::vector<size_t> calls = AllOffsets(body, "fec_seal_tx_group(");
+                Require(!calls.empty(), std::string(caller).append(" never seals a group").c_str());
+                for (size_t pos : calls) {
+                    Require(IsInside(locks, pos),
+                        std::string(caller).append(
+                            " seals a group outside fec_encoder_mutex_: the parity is built and "
+                            "the group is reset in ONE critical section").c_str());
+                }
             }
         }
 
@@ -280,6 +299,10 @@ int main() {
                         std::string(check.label).append(" writes fec_flush_due_ outside fec_encoder_mutex_").c_str());
                 }
             }
+
+            // The seal (fec_seal_tx_group) runs with the encoder lock held by
+            // its caller; the callers are audited above, and the seal itself
+            // must not take the lock a second time.
         }
 
         // (4) A recovered frame that loses the race against the original

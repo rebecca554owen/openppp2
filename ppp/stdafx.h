@@ -438,6 +438,12 @@ static constexpr int                                                        PPP_
 static constexpr int                                                        PPP_MUX_FEC_MAX_FRAME           = 60000;    /* frames larger than this are not FEC-protected (parity must fit one vmux frame) */
 static constexpr int                                                        PPP_MUX_FEC_WINDOW_GROUPS       = 64;       /* max pending/cached FEC groups on the receive side */
 static constexpr int                                                        PPP_MUX_FEC_CACHE_BYTES         = 4 << 20;  /* 4 MiB receive-side frame cache for FEC recovery */
+static constexpr int                                                        PPP_MUX_FEC_CACHE_HARD_BYTES   = 16 << 20; /* hard ceiling of the receive-side FEC cache (the soft budget is exceeded while a parity is in flight) */
+static constexpr int                                                        PPP_MUX_FEC_MAX_GROUP          = 255;      /* protocol limit: the group's entry count travels in one byte */
+static constexpr int                                                        PPP_MUX_FEC_MAX_GROUPS         = 64;       /* max concurrent per-connection send groups (DoS bound) */
+static constexpr int                                                        PPP_MUX_FEC_MAX_PENDING        = 256;      /* max sealed parity payloads waiting for the maintenance tick (>= the number of tracked groups) */
+static constexpr int                                                        PPP_MUX_FEC_PENDING_BYTES     = 8 << 20;  /* byte budget of the sealed parity payloads waiting for the maintenance tick */
+static constexpr int                                                        PPP_MUX_FEC_MIN_GROUP          = 2;        /* a group of a single frame is not sealed: its parity would be a verbatim copy of the frame (100% overhead) */
 static constexpr int                                                        PPP_UDP_INACTIVE_TIMEOUT        = 72;
 static constexpr int                                                        PPP_UDP_KEEP_ALIVED_MIN_TIMEOUT = 20;
 static constexpr int                                                        PPP_UDP_KEEP_ALIVED_MAX_TIMEOUT = 60;
