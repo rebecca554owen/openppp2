@@ -146,6 +146,80 @@ BOOST_AUTO_TEST_CASE(enabled_configuration_roundtrips_metadata_without_secret_ma
 #endif
 }
 
+BOOST_AUTO_TEST_CASE(inline_secret_enables_transport_auth_without_files) {
+#if !defined(_WIN32)
+    AppConfiguration defaults;
+    Json::Value json = defaults.ToJson();
+    json["client"]["transport-auth"]["enabled"] = true;
+    json["transport-auth"]["keys"][0]["id"] = "current";
+    json["transport-auth"]["keys"][0]["state"] = "active";
+    // 64 canonical lowercase hex characters ('a'..'p' pattern): no file needed.
+    json["transport-auth"]["keys"][0]["secret"] =
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    AppConfiguration loaded;
+    BOOST_REQUIRE(loaded.Load(json));
+    BOOST_REQUIRE(loaded.transport_auth.keys.size() == 1u);
+    BOOST_TEST(loaded.transport_auth.keys[0].secret_file.empty());
+    BOOST_TEST(loaded.transport_auth.keys[0].secret_hex.size() == 64u);
+    BOOST_REQUIRE(loaded.transport_auth_keyring);
+    BOOST_REQUIRE(loaded.transport_auth_keyring->active() != nullptr);
+    BOOST_TEST(loaded.transport_auth_keyring->active()->id == "current");
+
+    // Secrets never round-trip through config export.
+    Json::Value roundtrip = loaded.ToJson();
+    BOOST_TEST(!roundtrip["transport-auth"]["keys"][0].isMember("secret"));
+    const ppp::string serialized = loaded.ToString();
+    BOOST_TEST(serialized.find("0123456789abcdef") == ppp::string::npos);
+#else
+    BOOST_TEST(true);
+#endif
+}
+
+BOOST_AUTO_TEST_CASE(inline_secret_rejects_non_canonical_hex) {
+    AppConfiguration defaults;
+    Json::Value json = defaults.ToJson();
+    json["client"]["transport-auth"]["enabled"] = true;
+    json["transport-auth"]["keys"][0]["id"] = "current";
+    json["transport-auth"]["keys"][0]["state"] = "active";
+
+    {
+        Json::Value bad = json;
+        // Uppercase is not canonical: must fail closed, not normalize.
+        bad["transport-auth"]["keys"][0]["secret"] =
+            std::string(64, 'A').c_str();
+        AppConfiguration loaded;
+        BOOST_TEST(!loaded.Load(bad));
+    }
+    {
+        Json::Value short_value = json;
+        short_value["transport-auth"]["keys"][0]["secret"] =
+            std::string(63, 'a').c_str();
+        AppConfiguration loaded;
+        BOOST_TEST(!loaded.Load(short_value));
+    }
+    {
+        // Neither source set.
+        AppConfiguration loaded;
+        BOOST_TEST(!loaded.Load(json));
+    }
+}
+
+BOOST_AUTO_TEST_CASE(inline_secret_conflicts_with_secret_file) {
+#if !defined(_WIN32)
+    TempDirectory temp;
+    const std::string active_path = temp.Write("current", std::string(64, 'a'));
+    Json::Value json = EnabledConfiguration(active_path);
+    json["transport-auth"]["keys"][0]["secret"] =
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    AppConfiguration loaded;
+    BOOST_TEST(!loaded.Load(json));
+#else
+    BOOST_TEST(true);
+#endif
+}
+
 BOOST_AUTO_TEST_CASE(failed_keyring_build_does_not_publish_or_replace_snapshot) {
 #if !defined(_WIN32)
     TempDirectory temp;

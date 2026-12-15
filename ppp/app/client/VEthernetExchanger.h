@@ -93,6 +93,20 @@ namespace ppp {
                      kind == ppp::transmissions::AuthenticatedCarrierKind::WebSocket);
             }
 
+            /**
+             * @brief True when the configured server destination is loopback.
+             *
+             * The server advertises no transport-auth capability for loopback
+             * ingress (the policy bit is masked in InternalHandshakeClient), so
+             * the client's strict symmetry check must exempt loopback
+             * destinations; otherwise every local session is rejected as a
+             * "mismatch" while the server still accepts it.
+             *
+             * Defined in the .cpp (needs the complete AppConfiguration type).
+             */
+            bool IsLoopbackServerDestination(
+                const std::shared_ptr<ppp::configurations::AppConfiguration>& configuration) noexcept;
+
             inline bool IsClientSessionRecoveryCarrierEligible(
                 ppp::transmissions::AuthenticatedCarrierKind kind,
                 ppp::transmissions::AuthenticatedCarrierMethod method,

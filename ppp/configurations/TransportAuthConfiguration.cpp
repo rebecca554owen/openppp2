@@ -132,8 +132,16 @@ namespace ppp {
                     SetError(error, "transport-auth key state is invalid");
                     return false;
                 }
-                if (key.state != TransportAuthKeyState::Revoked && key.secret_file.empty()) {
-                    SetError(error, "active and verify-only transport-auth keys require secret-file");
+                if (key.state != TransportAuthKeyState::Revoked &&
+                    key.secret_file.empty() && key.secret_hex.empty()) {
+                    SetError(error,
+                        "active and verify-only transport-auth keys require secret-file or inline secret");
+                    return false;
+                }
+                if (key.state != TransportAuthKeyState::Revoked &&
+                    !key.secret_file.empty() && !key.secret_hex.empty()) {
+                    SetError(error,
+                        "transport-auth key must not set both secret-file and inline secret");
                     return false;
                 }
             }
@@ -268,6 +276,37 @@ namespace ppp {
             return valid;
         }
 
+        bool LoadTransportAuthSecretHex(
+            const std::string& secret_hex,
+            TransportAuthSecret& secret,
+            std::string* error) noexcept {
+            if (nullptr != error) {
+                error->clear();
+            }
+            // Same canonical encoding the secret-file loader enforces: exactly
+            // 64 lowercase hex characters for the 32-byte secret. Trimming or
+            // case-folding is deliberately not applied so a mis-formatted
+            // value fails closed instead of silently normalizing.
+            bool valid = secret_hex.size() == TransportAuthSecret::Size * 2;
+            if (valid) {
+                valid = IsCanonicalHex(
+                    reinterpret_cast<const unsigned char*>(secret_hex.data()),
+                    secret_hex.size());
+            }
+            if (!valid) {
+                SetError(error,
+                    "transport-auth inline secret must be exactly 64 canonical lowercase hex characters");
+                OPENSSL_cleanse(secret.bytes_.data(), secret.bytes_.size());
+                return false;
+            }
+            for (std::size_t i = 0; i < secret.bytes_.size(); ++i) {
+                secret.bytes_[i] = static_cast<unsigned char>(
+                    (DecodeNibble(static_cast<unsigned char>(secret_hex[i * 2])) << 4) |
+                    DecodeNibble(static_cast<unsigned char>(secret_hex[i * 2 + 1])));
+            }
+            return true;
+        }
+
         TransportAuthKeyringSnapshot::TransportAuthKeyringSnapshot() noexcept
             : generation_(0) {
         }
@@ -315,7 +354,10 @@ namespace ppp {
                     Key key;
                     key.id = metadata.id;
                     key.state = metadata.state;
-                    if (!LoadTransportAuthSecretFile(metadata.secret_file, key.secret, error)) {
+                    const bool loaded = metadata.secret_hex.empty()
+                        ? LoadTransportAuthSecretFile(metadata.secret_file, key.secret, error)
+                        : LoadTransportAuthSecretHex(metadata.secret_hex, key.secret, error);
+                    if (!loaded) {
                         return nullptr;
                     }
                     if (metadata.state == TransportAuthKeyState::Active) {

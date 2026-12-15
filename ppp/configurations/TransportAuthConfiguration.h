@@ -19,6 +19,14 @@ namespace ppp {
             std::string                     id;
             TransportAuthKeyState           state = TransportAuthKeyState::Revoked;
             std::string                     secret_file;
+            /**
+             * Inline secret, exactly 64 lowercase hex characters (32 bytes),
+             * as an alternative to @p secret_file for deployments that prefer
+             * a self-contained JSON. Exactly one of the two sources must be
+             * set for non-revoked keys. The serializer never writes this
+             * field back out.
+             */
+            std::string                     secret_hex;
         };
 
         struct TransportAuthConfiguration final {
@@ -54,11 +62,18 @@ namespace ppp {
 
         private:
             friend bool LoadTransportAuthSecretFile(const std::string&, TransportAuthSecret&, std::string*) noexcept;
+            friend bool LoadTransportAuthSecretHex(const std::string&, TransportAuthSecret&, std::string*) noexcept;
             std::array<unsigned char, Size> bytes_{};
         };
 
         bool LoadTransportAuthSecretFile(
             const std::string& path,
+            TransportAuthSecret& secret,
+            std::string* error = nullptr) noexcept;
+
+        /** Decodes an inline 64-canonical-lowercase-hex secret (32 bytes). */
+        bool LoadTransportAuthSecretHex(
+            const std::string& secret_hex,
             TransportAuthSecret& secret,
             std::string* error = nullptr) noexcept;
 

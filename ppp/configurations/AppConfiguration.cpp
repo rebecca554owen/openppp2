@@ -1978,6 +1978,11 @@ namespace ppp {
                         TransportAuthKeyMetadata metadata;
                         metadata.id = JsonAuxiliary::AsValue<std::string>(key_json["id"]);
                         metadata.secret_file = JsonAuxiliary::AsValue<std::string>(key_json["secret-file"]);
+                        // Inline alternative to secret-file so TA can be enabled
+                        // from a self-contained JSON: exactly 64 lowercase hex
+                        // characters. Setting both sources is rejected by
+                        // Normalize(); setting neither fails there as well.
+                        metadata.secret_hex = JsonAuxiliary::AsValue<std::string>(key_json["secret"]);
                         const std::string state = JsonAuxiliary::AsValue<std::string>(key_json["state"]);
                         if (!TryParseTransportAuthKeyState(state, metadata.state)) {
                             return false;
@@ -2427,6 +2432,11 @@ namespace ppp {
                     if (!metadata.secret_file.empty()) {
                         item["secret-file"] = metadata.secret_file.c_str();
                     }
+                    // Inline metadata.secret_hex is deliberately NEVER written
+                    // back: secrets do not round-trip through config export
+                    // (same convention as the keyring snapshot, which stores
+                    // decoded secrets out of band). Re-exported configs with
+                    // inline-secret keys must be re-edited by the operator.
                     keys.append(item);
                 }
                 transport_auth["keys"] = keys;

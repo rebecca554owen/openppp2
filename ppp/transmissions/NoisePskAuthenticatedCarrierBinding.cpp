@@ -39,6 +39,14 @@ bool ResolvePurpose(const char* label, BindingPurpose& purpose,
         required_context_length = ppp::p2p::P2PExporterContextV2{}.size();
         return true;
     }
+    if (std::strcmp(label,
+            ppp::cryptography::noise::RecordProtectorExporterLabel) == 0) {
+        purpose = BindingPurpose::RecordProtector;
+        // Variable-length context: version(1)||ivv(16)||carrier(1)||
+        // key_id_len(1)||key_id; validated structurally in Export().
+        required_context_length = 0;
+        return true;
+    }
     return false;
 }
 
@@ -79,6 +87,34 @@ bool NoisePskAuthenticatedCarrierBinding::IsAvailable(
         strand == strand_ && !context->stopped();
 }
 
+bool NoisePskAuthenticatedCarrierBinding::CopyTransportAuthKeyId(
+    std::uint8_t* output,
+    std::size_t output_capacity,
+    std::size_t& key_id_length) const noexcept {
+    key_id_length = 0;
+    if (output == nullptr ||
+        output_capacity < ppp::cryptography::noise::NoiseKeyIdMaxSize) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!valid_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    // Copy while the lock is held: Invalidate() cleanses result_.key_id_
+    // under this same mutex, so releasing it before the memcpy would let a
+    // concurrent teardown zero the bytes mid-read.
+    const std::uint8_t* key_id = nullptr;
+    std::size_t key_id_length_value = 0;
+    if (!result_.GetTransportAuthKeyId(key_id, key_id_length_value) ||
+        key_id == nullptr || key_id_length_value == 0 ||
+        key_id_length_value > output_capacity) {
+        return false;
+    }
+    std::memcpy(output, key_id, key_id_length_value);
+    key_id_length = key_id_length_value;
+    return true;
+}
+
 bool NoisePskAuthenticatedCarrierBinding::Export(
     const ContextPtr& context,
     const StrandPtr& strand,
@@ -89,9 +125,20 @@ bool NoisePskAuthenticatedCarrierBinding::Export(
     std::size_t output_length) noexcept {
     BindingPurpose purpose{};
     std::size_t required_context_length = 0;
+    const bool purpose_resolved = ResolvePurpose(label, purpose, required_context_length);
+    bool context_valid = false;
+    if (purpose_resolved && exporter_context != nullptr) {
+        if (purpose == BindingPurpose::RecordProtector) {
+            // Variable-length explicit layout; both ends must parse it strictly.
+            context_valid =
+                ppp::cryptography::noise::IsValidRecordProtectorBindingContext(
+                    exporter_context, context_length);
+        } else {
+            context_valid = context_length == required_context_length;
+        }
+    }
     if (!IsAvailable(context, strand) ||
-        !ResolvePurpose(label, purpose, required_context_length) ||
-        exporter_context == nullptr || context_length != required_context_length ||
+        !purpose_resolved || !context_valid ||
         output == nullptr || output_length != 32) {
         return false;
     }

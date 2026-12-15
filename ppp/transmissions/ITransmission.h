@@ -8,6 +8,8 @@
 #include <ppp/stdafx.h>
 #include <ppp/Int128.h>
 #include <ppp/cryptography/Ciphertext.h>
+#include <ppp/cryptography/AuthenticatedRecordProtector.h>
+#include <ppp/cryptography/RecordKeyDerivation.h>
 #include <ppp/coroutines/YieldContext.h>
 #include <ppp/threading/Timer.h>
 #include <ppp/threading/BufferswapAllocator.h>
@@ -212,6 +214,25 @@ namespace ppp {
              * @return true when the carrier supports it.
              */
             virtual bool                                                                            EnableReceiveHalfClose() noexcept { return false; }
+            /**
+             * @brief Installs the v2.2.0 AEAD record protectors for both directions.
+             * @param material Derived record key material (HKDF, see RecordKeyDerivation).
+             * @return True when both protectors were installed.
+             */
+            bool                                                                                    InstallRecordProtectors(const ppp::cryptography::RecordKeyMaterial& material) noexcept;
+            /**
+             * @brief Derives v2.2.0 record keys from the handshake random material
+             *        (zero-configuration, protocol section 2.3) and installs both direction
+             *        protectors (call after handshake).
+             * @return True when both protectors were installed.
+             */
+            bool                                                                                    InstallRecordProtectorsFromHandshake() noexcept;
+            /**
+             * @brief Whether the v2.2.0 AEAD record layer is active.
+             */
+            bool                                                                                    IsRecordProtectionActive() const noexcept {
+                return nullptr != std::atomic_load(&record_protector_send_) || nullptr != std::atomic_load(&record_protector_recv_);
+            }
             /** @brief Identifies the installed authenticated carrier mechanism. */
             virtual AuthenticatedCarrierMethod                                                      GetAuthenticatedCarrierMethod() const noexcept;
             /** @brief Reports current lifecycle-valid authenticated carrier availability. */
@@ -333,6 +354,8 @@ namespace ppp {
             std::atomic_bool                                                                        peer_enables_transport_auth_v1_{false};
             /** @brief Server-side accepted peer was loopback or could not be classified. */
             std::atomic_bool                                                                        server_loopback_ingress_{false};
+            /** @brief True when the application side plays the server record direction. */
+            std::atomic_bool                                                                        record_server_role_{false};
 
             /**
              * @brief One-shot guard ensuring Finalize() executes at most once.
@@ -350,6 +373,12 @@ namespace ppp {
             mutable std::mutex                                                                      authenticated_carrier_mutex_;
             /** @brief Carrier-local Noise authenticated exporter, when installed. */
             std::shared_ptr<NoisePskAuthenticatedCarrierBinding>                                    noise_authenticated_carrier_binding_;
+            /** @brief v2.2.0 AEAD record protector for the send direction, when installed. */
+            std::shared_ptr<ppp::cryptography::AuthenticatedRecordProtector>                        record_protector_send_;
+            /** @brief v2.2.0 AEAD record protector for the receive direction, when installed. */
+            std::shared_ptr<ppp::cryptography::AuthenticatedRecordProtector>                        record_protector_recv_;
+            /** @brief Handshake random material (ivv) shared by both peers, record key input. */
+            Int128                                                                                  handshake_ivv_{0};
             /** @brief Active handshake timeout timer, if armed. */
             DeadlineTimerPtr                                                                        timeout_;           // Handshake timeout timer (reset after success).
             /** @brief Optional protocol-layer cipher instance. */
