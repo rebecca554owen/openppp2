@@ -108,6 +108,21 @@ SET(CMAKE_EXE_LINKER_FLAGS "-static-libstdc++ -rdynamic -Wl,-Bstatic")
 # Set the tripartite library directorys.
 SET(THIRD_PARTY_LIBRARY_DIR /root/android CACHE PATH "Third-party library root directory")
 
+# Boost keeps its headers in the source tree and its archives in a per-ABI
+# directory under the third-party root, so the two are resolved separately.
+# The Android workflow passes both paths explicitly; the legacy layout, where
+# the headers sit next to the ABI directories, stays as the fallback.
+IF(BOOST_ANDROID_INCLUDE_DIR)
+    SET(BOOST_INCLUDE_DIR ${BOOST_ANDROID_INCLUDE_DIR})
+ELSE()
+    SET(BOOST_INCLUDE_DIR ${THIRD_PARTY_LIBRARY_DIR}/boost)
+ENDIF()
+IF(BOOST_ANDROID_LIB_DIR)
+    SET(BOOST_LIB_DIR ${BOOST_ANDROID_LIB_DIR})
+ELSE()
+    SET(BOOST_LIB_DIR ${THIRD_PARTY_LIBRARY_DIR}/boost/$ENV{PPP_ANDROID_ABI})
+ENDIF()
+
 # Set the compiled header file search directorys.
 INCLUDE_DIRECTORIES(
     ${PROJECT_ROOT_DIR}/
@@ -116,13 +131,13 @@ INCLUDE_DIRECTORIES(
     ${PROJECT_ROOT_DIR}/common/lwip/my
     ${PROJECT_ROOT_DIR}/common/lwip/include
 
-    ${THIRD_PARTY_LIBRARY_DIR}/boost
+    ${BOOST_INCLUDE_DIR}
     ${THIRD_PARTY_LIBRARY_DIR}/openssl/$ENV{PPP_ANDROID_ABI}/include
 )
 
 # Set the third library connection directory to searchs.
 LINK_DIRECTORIES(
-    ${THIRD_PARTY_LIBRARY_DIR}/boost/$ENV{PPP_ANDROID_ABI}
+    ${BOOST_LIB_DIR}
     ${THIRD_PARTY_LIBRARY_DIR}/openssl/$ENV{PPP_ANDROID_ABI}/lib
 )
 
