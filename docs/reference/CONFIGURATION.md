@@ -100,7 +100,8 @@ Adds connection authentication with a 32-byte pre-shared key on top of `key`. Of
 | `transport-auth.keys[]` | array | empty | At most 8. A non-array `keys` or a non-object element fails the load. |
 | `keys[].id` | string | — | 1–63 characters, starting with a lowercase letter or digit, containing only `a-z 0-9 . _ -`; unique. |
 | `keys[].state` | string | — | `active`, `verify-only`, or `revoked`. When enabled, **exactly one** `active` key is required; at most 2 `verify-only` keys (for rotation). |
-| `keys[].secret-file` | path | — | Required for `active` / `verify-only`. Must contain exactly 64 lowercase hex characters (no newline), be a regular file owned by the current user, with no group/other permissions (`chmod 600`). **Secret files cannot be loaded on Windows.** |
+| `keys[].secret-file` | path | — | One of the two secret sources for `active` / `verify-only` (exactly one is required). Must contain exactly 64 lowercase hex characters (no newline), be a regular file owned by the current user, with no group/other permissions (`chmod 600`). **Secret files cannot be loaded on Windows.** |
+| `keys[].secret` | string | — | Inline alternative to `secret-file`: exactly 64 lowercase hex characters. Set exactly one of the two; setting both fails the load. Inline secrets are never written back by config export. |
 | `server.transport-auth.enabled` / `client.transport-auth.enabled` | bool | `false` | Enable on the server / client. |
 
 ## 6. `tcp`

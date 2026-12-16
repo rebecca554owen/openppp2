@@ -99,7 +99,8 @@ JSON 必须是标准 JSON（不能有注释、不能有尾逗号）。
 | `transport-auth.keys[]` | array | 空 | 最多 8 个；`keys` 不是数组或元素不是对象时加载失败。 |
 | `keys[].id` | string | — | 1–63 个字符，小写字母或数字开头，只能包含 `a-z 0-9 . _ -`，不得重复。 |
 | `keys[].state` | string | — | `active`、`verify-only` 或 `revoked`。启用时必须**恰好一个** `active`；`verify-only` 最多 2 个（用于轮换）。 |
-| `keys[].secret-file` | path | — | `active` / `verify-only` 必填。内容必须恰好是 64 个小写十六进制字符（无换行）；必须是普通文件、属于当前用户、组和其他用户无任何权限（`chmod 600`）。**Windows 不支持读取 secret-file。** |
+| `keys[].secret-file` | path | — | `active` / `verify-only` 两个密钥来源之一（必须二选一）。内容必须恰好是 64 个小写十六进制字符（无换行）；必须是普通文件、属于当前用户、组和其他用户无任何权限（`chmod 600`）。**Windows 不支持读取 secret-file。** |
+| `keys[].secret` | string | — | `secret-file` 的内联替代：恰好 64 个小写十六进制字符。两者必须且只能设置一个，同时设置会加载失败。内联密钥不会被配置导出写回。 |
 | `server.transport-auth.enabled` / `client.transport-auth.enabled` | bool | `false` | 分别在服务端 / 客户端启用。 |
 
 ## 6. `tcp`

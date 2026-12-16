@@ -420,3 +420,41 @@ BOOST_AUTO_TEST_CASE(concurrent_failed_auth_never_advances_receive_sequence) {
         opened.data(), opened_len));
     BOOST_TEST(opened_len == plaintext.size());
 }
+
+BOOST_AUTO_TEST_CASE(non_aead_and_wrong_key_length_names_fall_back_to_aes_256_gcm) {
+    const RecordKeyMaterial material = Derive(FixedIkm(0x91));
+    const std::vector<std::uint8_t> plaintext = Plaintext(64, 0x92);
+
+    // Reference output from an explicit aes-256-gcm protector at sequence 0.
+    AuthenticatedRecordProtector reference(
+        material.client_to_server_key,
+        material.client_to_server_nonce_prefix,
+        RecordDirection::ClientToServer, 0, "aes-256-gcm");
+    std::vector<std::uint8_t> expected(plaintext.size() + RecordOverhead);
+    std::size_t expected_len = 0;
+    BOOST_REQUIRE(reference.Seal(plaintext.data(), plaintext.size(),
+        expected.data(), expected_len));
+
+    // Non-AEAD stream ciphers, a wrong AEAD key length and an unknown name
+    // must all fall back to the same aes-256-gcm record format.
+    for (const char* cipher_name : {"aes-256-cfb", "aes-128-gcm", "not-a-cipher"}) {
+        AuthenticatedRecordProtector protector(
+            material.client_to_server_key,
+            material.client_to_server_nonce_prefix,
+            RecordDirection::ClientToServer, 0, cipher_name);
+        BOOST_TEST(protector.IsValid());
+        std::vector<std::uint8_t> sealed(plaintext.size() + RecordOverhead);
+        std::size_t sealed_len = 0;
+        BOOST_REQUIRE(protector.Seal(plaintext.data(), plaintext.size(),
+            sealed.data(), sealed_len));
+        BOOST_TEST(sealed_len == expected_len);
+        BOOST_TEST(std::memcmp(sealed.data(), expected.data(), expected_len) == 0);
+
+        std::vector<std::uint8_t> opened(sealed.size());
+        std::size_t opened_len = 0;
+        BOOST_REQUIRE(protector.Open(sealed.data(), sealed_len,
+            opened.data(), opened_len));
+        BOOST_TEST(opened_len == plaintext.size());
+        BOOST_TEST(std::memcmp(opened.data(), plaintext.data(), plaintext.size()) == 0);
+    }
+}

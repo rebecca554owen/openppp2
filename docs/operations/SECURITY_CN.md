@@ -45,6 +45,7 @@
 ## 3. `transport-auth`（可选的连接认证）
 
 - 使用 32 字节预共享密钥文件（64 个小写十六进制字符），文件必须属于运行用户且权限为 `600`，否则加载失败。生成：`openssl rand -hex 32 | tr -d '\n' > k.hex && chmod 600 k.hex`。
+- `keys[].secret` 是 `secret-file` 的内联替代（恰好 64 个小写十六进制字符；两者必须且只能设置一个）。它以明文保存在配置文件中，请相应收紧该文件权限；配置导出不会写回它。内联密钥也让 Windows 可以使用 transport-auth。
 - 启用时必须恰好一个 `active` 密钥；轮换时先把新密钥以 `verify-only` 加到所有节点，再切换为 `active`，最后把旧密钥改为 `revoked`。
 - Windows 无法读取 secret-file。字段说明见 [配置文件参考 · transport-auth](../reference/CONFIGURATION_CN.md)。
 

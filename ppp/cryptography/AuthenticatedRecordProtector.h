@@ -75,13 +75,6 @@ public:
         std::uint8_t carrier_kind,
         const ppp::string& cipher_name) noexcept;
 
-    /**
-     * @brief Whether a cipher name resolves to a supported OpenSSL AEAD.
-     * @param cipher_name OpenSSL cipher name (e.g. "aes-256-gcm").
-     * @return True when the cipher exists and is GCM, CCM or CHACHA20-POLY1305.
-     */
-    static bool IsSupportedAeadCipher(const ppp::string& cipher_name) noexcept;
-
     ~AuthenticatedRecordProtector() noexcept;
 
     AuthenticatedRecordProtector(const AuthenticatedRecordProtector&) = delete;
@@ -143,7 +136,6 @@ private:
     std::array<std::uint8_t, NoncePrefixLength> nonce_prefix_{};
     RecordDirection                             direction_;
     std::uint8_t                                carrier_kind_;
-    ppp::string                                 cipher_name_;
     const EVP_CIPHER*                           cipher_ = NULLPTR;
     bool                                        ccm_mode_ = false;
     std::atomic<std::uint64_t>                  send_sequence_{0};

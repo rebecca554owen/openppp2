@@ -45,6 +45,7 @@ Notes:
 ## 3. `transport-auth` (optional connection authentication)
 
 - Uses a 32-byte pre-shared key file (64 lowercase hex characters), owned by the service user with mode `600`, otherwise loading fails. Generate: `openssl rand -hex 32 | tr -d '\n' > k.hex && chmod 600 k.hex`.
+- `keys[].secret` is an inline alternative to `secret-file` (exactly 64 lowercase hex characters; set exactly one of the two). It is stored in clear text in the config file, so restrict that file's permissions appropriately; config export never writes it back. Inline secrets also make transport-auth usable on Windows.
 - When enabled, exactly one key must be `active`. To rotate: add the new key as `verify-only` on all nodes, switch it to `active`, then mark the old one `revoked`.
 - Windows cannot read secret files. Field details are in the [Configuration reference · transport-auth](../reference/CONFIGURATION.md).
 

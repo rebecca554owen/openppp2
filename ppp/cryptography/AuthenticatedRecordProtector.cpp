@@ -30,7 +30,6 @@ AuthenticatedRecordProtector::AuthenticatedRecordProtector(
     : key_(key)
     , nonce_prefix_(nonce_prefix)
     , direction_(direction)
-    , cipher_name_(cipher_name)
     , carrier_kind_(carrier_kind) {
     // The record protector accepts OpenSSL AEAD ciphers: GCM, CCM or
     // CHACHA20-POLY1305.  A stream cipher (CFB/CTR) or an unknown name is not
@@ -38,14 +37,14 @@ AuthenticatedRecordProtector::AuthenticatedRecordProtector(
     // deployments that keep a legacy non-AEAD key.transport (e.g.
     // simd-aes-256-cfb) keep working without reconfiguration.  The fallback
     // is logged so operators can migrate to an explicit AEAD name.
-    cipher_ = EVP_get_cipherbyname(cipher_name_.data());
+    cipher_ = EVP_get_cipherbyname(cipher_name.data());
     if (NULLPTR != cipher_ && (EVP_CIPHER_flags(cipher_) & EVP_CIPH_AEAD_CIPHER) != 0) {
         // v2.2.0: verify the AEAD key length matches the derived 32-byte key.
         // aes-128/192-* would otherwise silently truncate the key material.
         if (EVP_CIPHER_key_length(cipher_) != static_cast<int>(KeyLength)) {
             ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "arp",
                 "key.transport '%s' AEAD key length %d != %d; falling back to aes-256-gcm",
-                cipher_name_.data(), EVP_CIPHER_key_length(cipher_),
+                cipher_name.data(), EVP_CIPHER_key_length(cipher_),
                 static_cast<int>(KeyLength));
             cipher_ = EVP_get_cipherbyname("aes-256-gcm");
         }
@@ -58,7 +57,7 @@ AuthenticatedRecordProtector::AuthenticatedRecordProtector(
 
     ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "arp",
         "key.transport '%s' is not an OpenSSL AEAD cipher; falling back to aes-256-gcm",
-        cipher_name_.data());
+        cipher_name.data());
     cipher_ = EVP_get_cipherbyname("aes-256-gcm");
     ccm_mode_ = false;
     if (NULLPTR == cipher_) {
@@ -69,32 +68,16 @@ AuthenticatedRecordProtector::AuthenticatedRecordProtector(
     valid_ = true;
 }
 
-bool AuthenticatedRecordProtector::IsSupportedAeadCipher(const ppp::string& cipher_name) noexcept {
-    if (cipher_name.empty()) {
-        return false;
-    }
-
-    const EVP_CIPHER* cipher = EVP_get_cipherbyname(cipher_name.data());
-    if (NULLPTR == cipher) {
-        return false;
-    }
-
-    // v2.2.0: use the AEAD capability flag instead of a name substring match;
-    // the bare stream cipher "chacha20" must not be mistaken for
-    // "chacha20-poly1305" (GCM/CCM/ChaCha20-Poly1305 all set the flag).
-    return (EVP_CIPHER_flags(cipher) & EVP_CIPH_AEAD_CIPHER) != 0;
-}
-
 AuthenticatedRecordProtector::~AuthenticatedRecordProtector() noexcept {
     Invalidate();
 }
 
 void AuthenticatedRecordProtector::Invalidate() noexcept {
-    if (valid_) {
-        OPENSSL_cleanse(key_.data(), key_.size());
-        OPENSSL_cleanse(nonce_prefix_.data(), nonce_prefix_.size());
-        valid_ = false;
-    }
+    // Always wipe, even when construction failed after key_ was copied in;
+    // valid_ only gates use of the protector, not whether it holds key bytes.
+    OPENSSL_cleanse(key_.data(), key_.size());
+    OPENSSL_cleanse(nonce_prefix_.data(), nonce_prefix_.size());
+    valid_ = false;
 }
 
 bool AuthenticatedRecordProtector::BuildAad(

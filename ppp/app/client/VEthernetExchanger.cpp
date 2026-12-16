@@ -2356,27 +2356,6 @@ namespace ppp {
                                 established = AuthenticatePlainTransport(transmission, y);
                                 transport_auth_failed = !established;
                             }
-                            else if (established) {
-                                // v2.2.0 zero-configuration AEAD (KNOWN_ISSUES
-                                // defect 2): transport-auth is off, but the peer
-                                // advertised transport-auth v1 capabilities;
-                                // install the AEAD record protectors derived from
-                                // handshake material only when the peer actually
-                                // enables transport-auth.  Failure is non-fatal
-                                // and falls back to the legacy CFB data path.
-                                // NOTE: this asymmetry is a known defect inherited
-                                // from the main line — if the peer installed its
-                                // protectors and ours fail here, the record
-                                // formats disagree and the carrier dies at the
-                                // first frame anyway.
-                                if (transmission->PeerSupportsTransportAuthV1() &&
-                                    transmission->PeerEnablesTransportAuthV1() &&
-                                    !transmission->InstallRecordProtectorsFromHandshake()) {
-                                    ppp::telemetry::Count("client.record_protector.install_failed", 1);
-                                    ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "client_exchanger",
-                                        "record protector installation failed; continuing with legacy data path");
-                                }
-                            }
                             if (established) {
                                 const bool recovery_carrier_eligible =
                                     IsClientSessionRecoveryCarrierEligible(

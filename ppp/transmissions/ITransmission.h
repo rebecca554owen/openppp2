@@ -221,9 +221,12 @@ namespace ppp {
              */
             bool                                                                                    InstallRecordProtectors(const ppp::cryptography::RecordKeyMaterial& material) noexcept;
             /**
-             * @brief Derives v2.2.0 record keys from the handshake random material
-             *        (zero-configuration, protocol section 2.3) and installs both direction
-             *        protectors (call after handshake).
+             * @brief Derives v2.2.0 record keys from the authenticated carrier
+             *        exporter (Noise binding + negotiated transport-auth key id)
+             *        and installs both direction protectors.
+             * @note  Call only after the transport-auth acknowledgement; this
+             *        requires an installed Noise carrier binding and therefore
+             *        does not support unauthenticated zero-configuration use.
              * @return True when both protectors were installed.
              */
             bool                                                                                    InstallRecordProtectorsFromHandshake() noexcept;

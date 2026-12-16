@@ -1590,6 +1590,13 @@ namespace ppp {
             DeadlineTimerPtr t = std::move(timeout_);
             disposed_.store(true, std::memory_order_release);
             handshaked_.store(false, std::memory_order_release);
+            // Drop the record protectors after the one-shot guard so the
+            // derived keys are wiped once the last in-flight reader/writer
+            // releases its shared_ptr copy.  (Do not Invalidate() them here:
+            // a concurrent Seal/Open may still hold its own reference.)
+            std::shared_ptr<ppp::cryptography::AuthenticatedRecordProtector> no_protector;
+            std::atomic_store(&record_protector_send_, no_protector);
+            std::atomic_store(&record_protector_recv_, no_protector);
             QoS.reset();
             Statistics.reset();
             if (NULLPTR != t) {
@@ -2085,9 +2092,10 @@ namespace ppp {
         }
 
         bool ITransmission::InstallRecordProtectors(const ppp::cryptography::RecordKeyMaterial& material) noexcept {
-            // The record AEAD is selected by key.transport and must be an
-            // OpenSSL AEAD (GCM / CCM / CHACHA20-POLY1305); anything else
-            // makes the protector constructor fail closed.
+            // The record AEAD is selected by key.transport.  A non-AEAD or
+            // wrong-key-length name falls back to aes-256-gcm inside the
+            // protector constructor, so legacy key.transport values keep
+            // working without reconfiguration.
             const ppp::string& record_cipher_name = configuration_->key.transport;
             const std::uint8_t carrier_kind =
                 GetAuthenticatedCarrierKind() == AuthenticatedCarrierKind::WebSocket ? 1 : 0;
@@ -2146,9 +2154,10 @@ namespace ppp {
                 return false;
             }
 
-            // v2.2.0 diagnostic: log the handshake ivv feeding HKDF so
-            // both ends can be cross-checked for key agreement.
-            ppp::telemetry::Log(Level::kInfo, "arp",
+            // v2.2.0 diagnostic: log the handshake ivv feeding HKDF so both
+            // ends can be cross-checked for key agreement.  Keep this at
+            // debug level: ivv is key-agreement input, not operator output.
+            ppp::telemetry::Log(Level::kDebug, "arp",
                 "install record protectors: ivv=%s role=%s carrier=%d",
                 stl::to_string<ppp::string>(handshake_ivv_, 16).c_str(),
                 record_server_role_.load(std::memory_order_acquire) ? "server" : "client",
