@@ -56,6 +56,22 @@ idle → starting → preparing_host → connecting → handshaking → applying
 | `openppp2 restart` / `reload` | 手动重启（重新读取配置） |
 | systemd `Restart=always` / Guardian `autoRestart` | 进程异常退出后由外部拉起，见 [部署](DEPLOYMENT_CN.md) |
 
+### 4.1 两端都健康，吞吐却掉了一半
+
+载体的拥塞控制模块是**每连接**带宽估计器。长期只跑低速流量的载体，估计值会一直偏低，
+拥塞窗口就停在同一条链路本该承载的一半左右。症状是：各项可观测都正常
+（`phase=connected`、链路满编、无错误、字节全部送达），吞吐却只有同路径上另一个实例的一半左右。
+
+要和「路径变慢」区分开，看**发送端**的拥塞窗口，而不是接收端：
+
+```bash
+# bulk 方向是服务端 -> 客户端，所以发送端在服务端那一侧
+ss -tin | grep -A1 ':<server-port>' | grep -oE 'cwnd:[0-9]+' | awk -F: '{s+=$2;n++} END {print "cwnd 均值", s/n}'
+```
+
+RTT 相同、拥塞控制相同，窗口只有一半 ⇒ 是估计退化，不是路径。
+重启服务端即可让载体重建、重新估计，吞吐随之恢复。
+
 ## 5. 安全的操作顺序
 
 1. 记下完整启动命令、配置文件路径和首屏输出。

@@ -102,6 +102,8 @@ JSON 必须是标准 JSON（不能有注释、不能有尾逗号）。
 | `keys[].secret-file` | path | — | `active` / `verify-only` 必填。内容必须恰好是 64 个小写十六进制字符（无换行）；必须是普通文件、属于当前用户、组和其他用户无任何权限（`chmod 600`）。**Windows 不支持读取 secret-file。** |
 | `server.transport-auth.enabled` / `client.transport-auth.enabled` | bool | `false` | 分别在服务端 / 客户端启用。 |
 
+v2.2.10+ 起，transport-auth 握手完成后数据面还会切换到带逐帧认证的 AEAD 记录层（见 [包格式](PACKET_FORMATS_CN.md)）。两端必须同版本（≥ v2.2.10）且都启用 transport-auth；版本不一致的 TA 会话首帧即断。关闭 transport-auth 时仍走旧的 CFB 数据路径。
+
 ## 6. `tcp`
 
 | 字段 | 类型 | 省略时 | 说明 |
