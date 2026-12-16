@@ -420,6 +420,11 @@ static constexpr int                                                        PPP_
 static constexpr int                                                        PPP_MUX_TX_CTRL_MAX_FRAMES      = 256;      /* control frame queue hard cap (DoS bound) */
 static constexpr int                                                        PPP_MUX_RELIABILITY_ACK_DELAY   = 10;       /* ms max delayed-ACK wait before flushing an ACK frame */
 static constexpr int                                                        PPP_MUX_RELIABILITY_GAP_TIMEOUT = 3000;     /* ms gap timeout when reliability is negotiated (replaces the 400ms default) */
+static constexpr int                                                        PPP_MUX_RELIABILITY_GAP_TIMEOUT_MAX = 180000; /* ms ceiling for the gap timeout, which is also raised to cover the peer's retransmit window */
+static constexpr int                                                        PPP_MUX_RELIABILITY_RTX_FAIL_GRACE_MS = 30000; /* ms a frame that spent its attempt budget must stay unacknowledged before its flow is failed */
+static constexpr int                                                        PPP_MUX_RELIABILITY_RTX_FAIL_MARGIN_MS = 5000; /* ms the receiver's gap timeout must outlast the sender's fail deadline, so the sender always fails the flow first */
+static constexpr int                                                        PPP_MUX_RELIABILITY_RTX_EXHAUSTED_BACKOFF_MS = 5000; /* ms re-send spacing once the attempt budget is spent */
+static constexpr int                                                        PPP_MUX_CLOSED_FLOW_LIFETIME_MS = 30000;    /* ms a finished flow is remembered, so a retransmitted FIN can be acknowledged again */
 static constexpr int                                                        PPP_MUX_RELIABILITY_PTO_INIT    = 500;      /* ms initial probe-timeout before any RTT sample */
 static constexpr int                                                        PPP_MUX_RELIABILITY_PTO_MIN     = 200;      /* ms lower clamp for the probe-timeout */
 static constexpr int                                                        PPP_MUX_RELIABILITY_PTO_MAX     = 3000;     /* ms upper clamp for the probe-timeout */
@@ -433,6 +438,12 @@ static constexpr int                                                        PPP_
 static constexpr int                                                        PPP_MUX_FEC_MAX_FRAME           = 60000;    /* frames larger than this are not FEC-protected (parity must fit one vmux frame) */
 static constexpr int                                                        PPP_MUX_FEC_WINDOW_GROUPS       = 64;       /* max pending/cached FEC groups on the receive side */
 static constexpr int                                                        PPP_MUX_FEC_CACHE_BYTES         = 4 << 20;  /* 4 MiB receive-side frame cache for FEC recovery */
+static constexpr int                                                        PPP_MUX_FEC_CACHE_HARD_BYTES   = 16 << 20; /* hard ceiling of the receive-side FEC cache (the soft budget is exceeded while a parity is in flight) */
+static constexpr int                                                        PPP_MUX_FEC_MAX_GROUP          = 255;      /* protocol limit: the group's entry count travels in one byte */
+static constexpr int                                                        PPP_MUX_FEC_MAX_GROUPS         = 64;       /* max concurrent per-connection send groups (DoS bound) */
+static constexpr int                                                        PPP_MUX_FEC_MAX_PENDING        = 256;      /* max sealed parity payloads waiting for the maintenance tick (>= the number of tracked groups) */
+static constexpr int                                                        PPP_MUX_FEC_PENDING_BYTES     = 8 << 20;  /* byte budget of the sealed parity payloads waiting for the maintenance tick */
+static constexpr int                                                        PPP_MUX_FEC_MIN_GROUP          = 2;        /* a group of a single frame is not sealed: its parity would be a verbatim copy of the frame (100% overhead) */
 static constexpr int                                                        PPP_UDP_INACTIVE_TIMEOUT        = 72;
 static constexpr int                                                        PPP_UDP_KEEP_ALIVED_MIN_TIMEOUT = 20;
 static constexpr int                                                        PPP_UDP_KEEP_ALIVED_MAX_TIMEOUT = 60;

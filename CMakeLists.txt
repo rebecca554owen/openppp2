@@ -232,6 +232,10 @@ OPTION(ENABLE_P2P_RECOVERY_TESTS "Build isolated actual Exchanger recovery tests
 OPTION(ENABLE_P2P_V2_PRODUCTION "Enable authenticated P2P v2 production capability" ON)
 OPTION(ENABLE_VMUX_CHURN_TEST "Build the root-linked VMUX carrier churn test" OFF)
 OPTION(ENABLE_VMUX_RECEIVE_SEMANTICS_TEST "Build the root-linked VMUX receive-semantics test" OFF)
+OPTION(ENABLE_VMUX_CARRIER_LIVENESS_TEST "Build the root-linked VMUX carrier-liveness test" OFF)
+OPTION(ENABLE_VMUX_FEC_STATE_LOCK_TEST "Build the root-linked VMUX FEC-state lock test" OFF)
+OPTION(ENABLE_VMUX_FEC_RECOVERY_DELIVERY_TEST "Build the root-linked VMUX FEC-recovery delivery test" OFF)
+OPTION(ENABLE_VMUX_FIN_DSN_TEST "Build the root-linked VMUX end-of-stream DSN test" OFF)
 OPTION(ENABLE_COVERAGE "Enable LLVM source coverage instrumentation" OFF)
 SET(ENABLE_XTCP_DEFAULT OFF)
 IF(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
@@ -734,6 +738,59 @@ IF(ENABLE_VMUX_RECEIVE_SEMANTICS_TEST)
     ADD_TEST(NAME vmux_receive_semantics_test COMMAND vmux_receive_semantics_test)
 ENDIF()
 
+IF(ENABLE_VMUX_CARRIER_LIVENESS_TEST)
+    ENABLE_TESTING()
+    ADD_EXECUTABLE(vmux_carrier_liveness_test
+        tests/cpp/vmux_carrier_liveness_test.cpp)
+    TARGET_LINK_LIBRARIES(vmux_carrier_liveness_test openppp2_lib)
+    TARGET_COMPILE_DEFINITIONS(vmux_carrier_liveness_test PRIVATE
+        OPENPPP2_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+    IF(PLATFORM_SYSTEM_LINUX)
+        TARGET_LINK_OPTIONS(vmux_carrier_liveness_test PRIVATE
+            "-Wl,--exclude-libs,ALL")
+    ENDIF()
+    ADD_TEST(NAME vmux_carrier_liveness_test COMMAND vmux_carrier_liveness_test)
+ENDIF()
+
+IF(ENABLE_VMUX_FEC_STATE_LOCK_TEST)
+    ENABLE_TESTING()
+    ADD_EXECUTABLE(vmux_fec_state_lock_test
+        tests/cpp/vmux_fec_state_lock_test.cpp)
+    TARGET_LINK_LIBRARIES(vmux_fec_state_lock_test openppp2_lib)
+    TARGET_COMPILE_DEFINITIONS(vmux_fec_state_lock_test PRIVATE
+        OPENPPP2_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+    IF(PLATFORM_SYSTEM_LINUX)
+        TARGET_LINK_OPTIONS(vmux_fec_state_lock_test PRIVATE
+            "-Wl,--exclude-libs,ALL")
+    ENDIF()
+    ADD_TEST(NAME vmux_fec_state_lock_test COMMAND vmux_fec_state_lock_test)
+ENDIF()
+
+IF(ENABLE_VMUX_FEC_RECOVERY_DELIVERY_TEST)
+    ENABLE_TESTING()
+    ADD_EXECUTABLE(vmux_fec_recovery_delivery_test
+        tests/cpp/vmux_fec_recovery_delivery_test.cpp)
+    TARGET_LINK_LIBRARIES(vmux_fec_recovery_delivery_test openppp2_lib)
+    TARGET_COMPILE_DEFINITIONS(vmux_fec_recovery_delivery_test PRIVATE
+        OPENPPP2_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+    IF(PLATFORM_SYSTEM_LINUX)
+        TARGET_LINK_OPTIONS(vmux_fec_recovery_delivery_test PRIVATE
+            "-Wl,--exclude-libs,ALL")
+    ENDIF()
+    ADD_TEST(NAME vmux_fec_recovery_delivery_test COMMAND vmux_fec_recovery_delivery_test)
+ENDIF()
+
+IF(ENABLE_VMUX_FIN_DSN_TEST)
+    ENABLE_TESTING()
+    ADD_EXECUTABLE(vmux_fin_dsn_test
+        tests/cpp/vmux_fin_dsn_test.cpp)
+    TARGET_LINK_LIBRARIES(vmux_fin_dsn_test openppp2_lib)
+    IF(PLATFORM_SYSTEM_LINUX)
+        TARGET_LINK_OPTIONS(vmux_fin_dsn_test PRIVATE
+            "-Wl,--exclude-libs,ALL")
+    ENDIF()
+    ADD_TEST(NAME vmux_fin_dsn_test COMMAND vmux_fin_dsn_test)
+ENDIF()
 
 
 IF(ENABLE_TESTS)

@@ -72,14 +72,20 @@ namespace vmux {
         rx_queue_bytes_ = 0;
         tx_socket = std::move(tx_socket_);
 
-        if (ActiveEventHandler event = std::move(active_event); event) {
-            active_event = NULLPTR;
+        if (ActiveEventHandler event = take_active_event(); event) {
             event(this, false);
         }
 
-        mux_->release_connection(connection_id_, this);
         if (fin) {
-            mux_->post(vmux_net::cmd_fin, NULLPTR, 0, connection_id_);
+            // The FIN has to continue the DSN space of its flow, so the
+            // release and the FIN are done in one step: releasing first
+            // erased the per-flow send DSN counter and the FIN restarted the
+            // DSN at 1, which the flow v2 receiver drops as a stale DSN --
+            // the peer then never sees the end of the stream.
+            mux_->release_connection_and_post_fin(connection_id_, this);
+        }
+        else {
+            mux_->release_connection(connection_id_, this);
         }
 
         if (NULLPTR != tx_socket) {
@@ -93,8 +99,7 @@ namespace vmux {
         }
 
         on_connected(false);
-        if (DisposedEventHandler event = std::move(disposed_event); event) {
-            disposed_event = NULLPTR;
+        if (DisposedEventHandler event = take_disposed_event(); event) {
             event(this);
         }
     }
@@ -112,14 +117,18 @@ namespace vmux {
      * @brief Take and clear the one-shot connect callback.
      * @return Stored callback when available; otherwise empty callback.
      */
-    vmux_skt::ConnectAsynchronousCallback vmux_skt::clear_event() noexcept {
+    vmux_skt::ConnectAsynchronousCallback vmux_skt::take_connect_event() noexcept {
         ConnectAsynchronousCallback cb;
-        if (!status_.connecton_) {
-            status_.connecton_ = true;
-            cb = std::move(connect_ac_);
+        {
+            SynchronizationObjectScope __SCOPE__(event_mutex_);
+            if (!status_.connecton_) {
+                status_.connecton_ = true;
+                cb = std::move(connect_ac_);
+            }
+
+            connect_ac_ = NULLPTR;
         }
 
-        connect_ac_ = NULLPTR;
         return cb;
     }
 
@@ -128,10 +137,54 @@ namespace vmux {
      * @param ok true when connect path succeeded.
      */
     void vmux_skt::on_connected(bool ok) noexcept {
-        ConnectAsynchronousCallback connect_ac = clear_event();
-        if (NULLPTR != connect_ac) {
+        ConnectAsynchronousCallback connect_ac = take_connect_event();
+        if (connect_ac) {
             connect_ac(this, ok);
         }
+    }
+
+    /**
+     * @brief Install the activity callback; safe to call from any strand.
+     */
+    void vmux_skt::set_active_event(const ActiveEventHandler& handler) noexcept {
+        SynchronizationObjectScope __SCOPE__(event_mutex_);
+        active_event_ = handler;
+    }
+
+    /**
+     * @brief Install the disposal callback; safe to call from any strand.
+     */
+    void vmux_skt::set_disposed_event(const DisposedEventHandler& handler) noexcept {
+        SynchronizationObjectScope __SCOPE__(event_mutex_);
+        disposed_event_ = handler;
+    }
+
+    /**
+     * @brief Copy the activity callback under the event lock.
+     */
+    vmux_skt::ActiveEventHandler vmux_skt::copy_active_event() noexcept {
+        SynchronizationObjectScope __SCOPE__(event_mutex_);
+        return active_event_;
+    }
+
+    /**
+     * @brief Move the activity callback out of its slot and clear the slot.
+     */
+    vmux_skt::ActiveEventHandler vmux_skt::take_active_event() noexcept {
+        SynchronizationObjectScope __SCOPE__(event_mutex_);
+        ActiveEventHandler handler = std::move(active_event_);
+        active_event_ = NULLPTR;
+        return handler;
+    }
+
+    /**
+     * @brief Move the disposal callback out of its slot and clear the slot.
+     */
+    vmux_skt::DisposedEventHandler vmux_skt::take_disposed_event() noexcept {
+        SynchronizationObjectScope __SCOPE__(event_mutex_);
+        DisposedEventHandler handler = std::move(disposed_event_);
+        disposed_event_ = NULLPTR;
+        return handler;
     }
 
     /**
@@ -403,7 +456,11 @@ namespace vmux {
             return false;
         }
 
-        connect_ac_ = ac;
+        {
+            SynchronizationObjectScope __SCOPE__(event_mutex_);
+            connect_ac_ = ac;
+        }
+
         status_.fin_ = true;
         
         tx_strand_ = strand;
@@ -555,6 +612,22 @@ namespace vmux {
         // Open barrier: do not post PUSH until local open completes (syn_ok / connected_).
         if (!status_.connected_) {
             ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::VmuxSocketSendContextNotReady);
+            return false;
+        }
+
+        // The FIN of this flow already went out (the local read side reached
+        // EOF), so the peer already treats the flow as closed. A data frame
+        // posted now would carry a DSN beyond the FIN's, and the peer drops
+        // every such frame WITHOUT acknowledging it -- it never took the data.
+        // The sender would then retransmit it until its attempt budget runs
+        // out (30 s with the current grace) and reset a flow that is already
+        // dead, burning every carrier meanwhile.
+        //
+        // The local peer closed its write side, so there is nothing
+        // legitimate left to send: refuse the write.
+        if (status_.fin_) {
+            ppp::telemetry::Count("mux.tx.flow.after_fin", 1);
+            ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::VmuxSocketSendAfterFin);
             return false;
         }
 
@@ -1102,8 +1175,8 @@ namespace vmux {
      * @param now Current tick value.
      */
     void vmux_skt::active(uint64_t now) noexcept {
-        ActiveEventHandler h = active_event; 
-        if (NULLPTR != h) {
+        ActiveEventHandler h = copy_active_event();
+        if (h) {
             h(this, !status_.disposed_);
         }
 
