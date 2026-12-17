@@ -10,8 +10,7 @@
 #include <winsock2.h>
 
 #include <iostream>
-#include <hash_map>
-#include <hash_set>
+#include <unordered_map>
 #include <vector>
 #include <string>
 
@@ -310,7 +309,7 @@ namespace ppp
                     static LPFN_CONNECTEX                                       PFN_ConnectEx = NULLPTR;
                     static class ConnectionTable final
                     {
-                        typedef std::hash_map<UINT64, struct sockaddr_in>       AddressTable;
+                        typedef std::unordered_map<UINT64, struct sockaddr_in>       AddressTable;
 
                     public:
                         BOOL                                                    FindAddress(SOCKET s, struct sockaddr* name, LPINT namelen) noexcept

@@ -1,12 +1,12 @@
 name: Test · Unit
 
 env:
-  # The tree compiles against these versions: Boost 1.92 dropped the
+  # The tree compiles against these versions: Boost 1.93 dropped the
   # error_code overloads of basic_waitable_timer, and ppp/net/AsioCompat.h
   # bridges that difference.  OpenSSL 4.1 and jemalloc 5.4 still carry every
   # API the tree uses.
-  BOOST_VERSION: "1.92.0"
-  OPENSSL_VERSION: "4.1.0"
+  BOOST_VERSION: "1.93.0"
+  OPENSSL_VERSION: "4.1.1"
   JEMALLOC_VERSION: "5.4.0"
 
 on:
@@ -29,7 +29,7 @@ jobs:
     name: P2P v2 isolated ASan and UBSan
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -42,7 +42,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -55,7 +55,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -67,7 +67,7 @@ jobs:
     name: C++ unit tests (Linux)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
@@ -225,10 +225,10 @@ jobs:
       run:
         working-directory: go/guardian
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.22'
+          go-version: '1.27.5'
       - name: Test
         run: |
           mkdir -p build/coverage
@@ -252,20 +252,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022]
+        os: [ubuntu-24.04, windows-2025]
     defaults:
       run:
         working-directory: desktop/client
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
           cache: npm
           cache-dependency-path: desktop/client/package-lock.json
 
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           toolchain: stable
           cache: true
@@ -299,7 +299,7 @@ jobs:
       run:
         working-directory: android
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -319,12 +319,12 @@ jobs:
 
   ios-simulator:
     name: iOS unit tests (simulator)
-    runs-on: macos-15
+    runs-on: macos-26
     defaults:
       run:
         working-directory: ios/App
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Typecheck PacketTunnel P2P provider transport
         run: |
           sdk_root="$(xcrun --sdk iphonesimulator --show-sdk-path)"

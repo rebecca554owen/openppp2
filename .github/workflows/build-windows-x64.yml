@@ -25,7 +25,7 @@ env:
 jobs:
   build:
     name: Windows x64 ${{ matrix.configuration }}
-    runs-on: windows-2022
+    runs-on: windows-2025
     strategy:
       fail-fast: false
       matrix:
@@ -33,13 +33,11 @@ jobs:
         platform: [x64]
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
-      - uses: microsoft/setup-msbuild@v2
-        with:
-          vs-version: '[17.0,18.0)'
+      - uses: microsoft/setup-msbuild@v3
 
-      - uses: NuGet/setup-nuget@v2
+      - uses: NuGet/setup-nuget@v4
 
       - name: Setup vcpkg
         shell: pwsh
@@ -57,7 +55,7 @@ jobs:
           & "$vcpkgPath\vcpkg.exe" integrate install
 
       - name: Cache vcpkg installed packages
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: |
             C:\vcpkg\installed
@@ -108,6 +106,7 @@ jobs:
           msbuild .\ppp.vcxproj /m /restore `
             /p:Configuration=${{ matrix.configuration }} `
             /p:Platform=${{ matrix.platform }} `
+            /p:PlatformToolset=v145 `
             /p:PreferredToolArchitecture=x64 `
             /p:VcpkgEnableManifest=false `
             /p:VcpkgEnabled=true `

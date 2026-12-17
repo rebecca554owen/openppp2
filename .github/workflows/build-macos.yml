@@ -16,8 +16,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BOOST_VERSION: "1.92.0"
-  OPENSSL_VERSION: "4.1.0"
+  BOOST_VERSION: "1.93.0"
+  OPENSSL_VERSION: "4.1.1"
   JEMALLOC_VERSION: "5.4.0"
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
@@ -31,7 +31,7 @@ jobs:
         arch: [arm64, x86_64]
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install build dependencies
         run: |
@@ -60,21 +60,21 @@ jobs:
       # what was just restored.
       - name: Cache Boost
         id: cache-boost
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ${{ github.workspace }}/third-party/boost
           key: macos-${{ matrix.arch }}-boost${{ env.BOOST_VERSION }}
 
       - name: Cache OpenSSL
         id: cache-openssl
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ${{ github.workspace }}/third-party/openssl
           key: macos-${{ matrix.arch }}-openssl${{ env.OPENSSL_VERSION }}
 
       - name: Cache jemalloc
         id: cache-jemalloc
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ${{ github.workspace }}/third-party/jemalloc
           key: macos-${{ matrix.arch }}-jemalloc${{ env.JEMALLOC_VERSION }}
