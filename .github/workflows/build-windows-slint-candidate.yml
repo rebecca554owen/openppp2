@@ -1,0 +1,71 @@
+# Build-only Slint Windows x64 candidate. This does not create a tag or release.
+name: Build · Windows x64 Slint candidate
+
+on:
+  push:
+    branches: [closeout/20261218-desktop-slint-native]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  kernel:
+    uses: ./.github/workflows/build-windows-x64.yml
+    with:
+      portable_candidate: true
+
+  candidate:
+    needs: kernel
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate candidate packer
+        run: python -B -m unittest discover -s scripts -p test_package_windows_slint_rc.py
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal
+      - name: Test Slint and shared core
+        working-directory: desktop
+        run: cargo +1.95.0 test --locked --target x86_64-pc-windows-msvc -p openppp2-native -p openppp2-client-core
+      - name: Build Windows x64 Slint
+        working-directory: desktop
+        run: cargo +1.95.0 build --locked --profile native --target x86_64-pc-windows-msvc -p openppp2-native
+      - name: Exercise isolated window and tray smoke
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path 'desktop/target/x86_64-pc-windows-msvc/native/openppp2-native.exe'
+          $sandbox = Join-Path $env:RUNNER_TEMP 'openppp2-slint-smoke'
+          $env:APPDATA = Join-Path $sandbox 'Roaming'
+          $env:LOCALAPPDATA = Join-Path $sandbox 'Local'
+          $env:TEMP = Join-Path $sandbox 'Temp'
+          $env:TMP = $env:TEMP
+          New-Item -ItemType Directory -Force -Path $env:APPDATA,$env:LOCALAPPDATA,$env:TEMP | Out-Null
+          $app = Start-Process -FilePath $exe -ArgumentList '--smoke' -WindowStyle Hidden -PassThru
+          if (-not $app.WaitForExit(45000)) {
+            Stop-Process -Id $app.Id
+            throw 'Slint isolated window smoke timed out'
+          }
+          if ($app.ExitCode -ne 0) { throw "Slint smoke exited $($app.ExitCode)" }
+      - uses: actions/download-artifact@v4
+        with:
+          name: openppp2-windows-x64-Release-rc-kernel
+          path: candidate-kernel
+      - name: Assemble portable candidate
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected checkout revision' }
+          python -B scripts/package_windows_slint_rc.py --revision $env:GITHUB_SHA --kernel candidate-kernel/openppp2-windows-x64-Release-rc-kernel.zip --gui desktop/target/x86_64-pc-windows-msvc/native/openppp2-native.exe --license-path LICENSE --readme desktop/README-SLINT-RC.md --out candidate-out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openppp2-slint-windows-x64-candidate
+          path: candidate-out/*
+          if-no-files-found: error
+          retention-days: 7
