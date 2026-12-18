@@ -7,6 +7,7 @@
  */
 
 #include "vmux.h"
+#include <ppp/app/mux/MuxAdaptiveCreditBatch.h>
 #include <ppp/app/mux/MuxFlowReorderBuffer.h>
 #include <ppp/app/mux/MuxFlowContextAdmission.h>
 #include <ppp/app/mux/IMuxTransport.h>
@@ -975,8 +976,9 @@ namespace vmux {
         void                                                                        account_flow_intent(uint32_t connection_id,
             ppp::app::mux::TcpIntent intent) noexcept;
         uint64_t                                                                     local_send_credit(vmux_linklayer& link, uint64_t frame_bytes = 0) noexcept;
+        using AdaptiveCreditBatch = ppp::app::mux::MuxAdaptiveCreditBatch;
         uint64_t                                                                     adaptive_send_credit(vmux_linklayer& link,
-            const ppp::app::multipath::PathTelemetry& telemetry, size_t live_carriers, uint64_t frame_bytes = 0) noexcept;
+            const ppp::app::multipath::PathTelemetry& telemetry, AdaptiveCreditBatch& batch) noexcept;
         uint64_t                                                                     refresh_link_write_high_water(vmux_linklayer& link, uint64_t now) noexcept;
         void                                                                         collect_stalled_link_retries(uint64_t now) noexcept;
         void                                                                         recover_intent_path_timeouts(uint64_t now) noexcept;

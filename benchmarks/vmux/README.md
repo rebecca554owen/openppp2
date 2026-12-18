@@ -56,6 +56,22 @@ CI runs only correctness/smoke checks. Performance thresholds are evaluated
 only on the fixed Linux x86-64 benchmark host; laptop, VM, WSL, and shared CI
 measurements are diagnostic evidence, not rollout gates.
 
+## Offline flight-credit microbenchmark
+
+From the repository root on Windows with GCC in `PATH`, compare the current
+batched VMUX credit calculation with a revision before batching:
+
+```powershell
+powershell -NoProfile -File benchmarks/vmux/bench-flight-credit-batch.ps1 -Before 3b0e8531dda6a64b484e1ff4212fbc1b03fe61ea
+```
+
+The script builds the two production credit methods against the same synthetic
+carrier fixture and real `PathScheduler`. It first compares credit outputs for
+fresh, stale, retiring, credit-limited and over-limit candidate sets, then
+reports plans built and median CPU time per candidate pass. It does not launch
+a tunnel, open sockets or measure application throughput/latency. The numbers
+are diagnostics for the planner, not rollout thresholds.
+
 ## Real runs
 
 Use `--execute`, an iperf3 server, an executable `--prepare-hook`, an endpoint

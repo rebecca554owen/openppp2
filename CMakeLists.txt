@@ -738,6 +738,9 @@ IF(ENABLE_VMUX_RECEIVE_SEMANTICS_TEST)
             "-Wl,--no-export-dynamic,--exclude-libs,libopenppp2_lib.a:libxtcp_static.a")
     ENDIF()
     ADD_TEST(NAME vmux_receive_semantics_test COMMAND vmux_receive_semantics_test)
+    ADD_TEST(NAME vmux_multipath_routing_test
+        COMMAND vmux_receive_semantics_test --multipath-routing)
+    SET_TESTS_PROPERTIES(vmux_multipath_routing_test PROPERTIES LABELS "mux;multipath;offline")
 ENDIF()
 
 IF(ENABLE_TESTS)

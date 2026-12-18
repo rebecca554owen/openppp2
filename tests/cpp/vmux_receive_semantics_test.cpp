@@ -508,7 +508,8 @@ struct vmux_net_test_access {
         const ppp::app::multipath::PathTelemetry& telemetry,
         std::size_t live_carriers) {
         return RunOnStrand(mux, [&]() {
-            return mux.adaptive_send_credit(link, telemetry, live_carriers);
+            vmux_net::AdaptiveCreditBatch batch{vmux_net::now_tick(), live_carriers};
+            return mux.adaptive_send_credit(link, telemetry, batch);
         });
     }
     static bool LinkHasByteCredit(vmux_net& mux, const vmux_net::vmux_linklayer_ptr& link, int len) {
@@ -1986,6 +1987,66 @@ public:
     void Dispose() noexcept override { linked = false; }
 };
 
+void TestIntentBandwidthKeepsEligibleCustomAndLastRoutes() {
+    using Access = vmux::vmux_net_test_access;
+    using ppp::app::mux::TcpIntent;
+    for (const bool failover : {false, true}) {
+        for (const bool named_bulk_roles : {false, true}) {
+            auto mux = MakeMux();
+            Access::ConfigureFlowV2(*mux, 65536, 1000);
+            Access::EnableFlowReliability(*mux);
+            ppp::app::mux::TcpIntentConfig config;
+            config.enabled = true;
+            mux->set_intent_config(config);
+            mux->set_multipath_scheduler_policy(true, failover);
+            const auto attach = [&](std::uint16_t id, const char* path) {
+                auto transport = std::make_shared<SchedulerTestTransport>();
+                transport->path_id = path;
+                auto link = Access::AttachLabeledTransport(*mux, transport, id);
+                Require(link && link->path_id_ == path, "attach a named route to VMUX");
+                return link;
+            };
+            auto first = attach(1, named_bulk_roles ? "path1" : "wanA");
+            auto second = attach(2, named_bulk_roles ? "path2" : "wanA");
+            auto third = attach(3, named_bulk_roles ? "path3" : "wanB");
+            const auto pick = [&]() { return Access::PickLink(*mux, 16384, TcpIntent::Bandwidth); };
+            if (named_bulk_roles) {
+                Require(pick() == third, "healthy legacy topology still prefers path3");
+            } else {
+                Require(pick() != nullptr, "two custom routes with three carriers must not stall");
+            }
+
+            Access::SetQueuedBytes(second, 16 * PPP_MUX_LINK_BYTE_HIGH_WATER);
+            Access::SetQueuedBytes(third, 16 * PPP_MUX_LINK_BYTE_HIGH_WATER);
+            if (named_bulk_roles) {
+                Require(!pick(), "bulk credit exhaustion must not spill into path1");
+            } else {
+                Require(pick() == first, "custom routes still use the available carrier's credit");
+            }
+            const auto now = ppp::threading::Executors::GetTickCount();
+            for (const auto& link : {second, third}) {
+                link->intent_path_probe_.Sent(now - 1500);
+                Require(link->intent_path_probe_.Acknowledge(static_cast<std::uint32_t>(now - 1500), now - 1450),
+                    "model a known, now unresponsive path without removing its carrier");
+                link->intent_path_probe_.Sent(now - 700);
+            }
+            Require(Access::RxLinkCount(*mux) == 3 && pick() == first,
+                "ineligible preferred routes must not strand the remaining healthy carrier");
+            Access::SetQueuedBytes(first, 16 * PPP_MUX_LINK_BYTE_HIGH_WATER);
+            Require(!pick(), "remaining carrier still needs write credit");
+            Access::SetQueuedBytes(first, 0);
+            Require(pick() == first, "credit restoration makes the surviving path usable again");
+            third->intent_path_probe_ = {};
+            Access::SetQueuedBytes(third, 0);
+            if (named_bulk_roles) {
+                Require(pick() == third, "recovered legacy path resumes its bandwidth role");
+            } else if (failover) {
+                Require(pick() == first, "recovery must not steal a live custom failover choice");
+            }
+        }
+    }
+}
+
 void TestIntentBandwidthFallbackReservesPrimaryLatencyPath() {
     using Access = vmux::vmux_net_test_access;
     using ppp::app::mux::TcpIntent;
@@ -2180,9 +2241,13 @@ void TestAcceleratedCarrierWriteCredit() {
     Require(Access::PostPush(*mux, 7, 81, [&](bool ok) { ++completions; success = ok; }),
         "submit exactly one pending empty-queue attempt");
     DrainContext(mux);
-    Require(completions == 1 && !success && primary_wire->encoded_writes == 1 && !primary->connection->IsLinked() &&
-        backup->connection->IsLinked() && !Access::IsDisposed(*mux),
-        "actual logical rejection fails the waiter once and isolates only the rejecting carrier");
+    Require(completions == 1 && !success,
+        "actual logical rejection fails the waiter exactly once");
+    Require(primary_wire->encoded_writes == 1 && Access::TxDataFrames(*mux) == 0,
+        "the rejected write neither reached physical I/O nor remained queued");
+    Require(!primary->connection->IsLinked() && backup->connection->IsLinked() &&
+        Access::RxLinkCount(*mux) == 1 && !Access::IsDisposed(*mux),
+        "the logical rejection isolates only the rejecting carrier");
 }
 
 void TestReliableFlowWriteFailurePreservesRetainedPayload() {
@@ -2351,7 +2416,7 @@ void TestIntentCarrierRecoveryAndDuplicateDelivery() {
 
     first_wire->frames.clear();
     peer_wire->frames.clear();
-    const auto [near, near_wire] = attach(4, "path2", 80);
+    const auto [near_link, near_wire] = attach(4, "path2", 80);
     const auto [busy, busy_wire] = attach(5, "path2", 60);
     Access::SetQueuedBytes(busy, PPP_MUX_LINK_BYTE_HIGH_WATER / 2);
     Require(Access::PostPush(*sender, cid, 768), "post small payload with a second latency path");
@@ -2379,8 +2444,8 @@ void TestIntentCarrierRecoveryAndDuplicateDelivery() {
     Access::InjectAck(*sender, cid, 3, 3, ppp::threading::Executors::GetTickCount());
 
     first_wire->frames.clear();
-    Access::WithdrawLink(*sender, near);
-    Access::SetQueuedBytes(near, PPP_MUX_LINK_BYTE_HIGH_WATER);
+    Access::WithdrawLink(*sender, near_link);
+    Access::SetQueuedBytes(near_link, PPP_MUX_LINK_BYTE_HIGH_WATER);
     Access::WithdrawLink(*sender, busy);
     Access::SetQueuedBytes(busy, PPP_MUX_LINK_BYTE_HIGH_WATER);
     Access::WithdrawLink(*sender, peer);
@@ -2470,10 +2535,13 @@ void TestCoupledWriteSurvivesLastCarrierFailure() {
         return wire;
     };
 
+    // A retained payload can only resume the pump of a live logical stream.
+    constexpr std::uint32_t cid = 7;
+    Access::InstallQueueOnlySkt(sender, cid);
     auto failed = attach(false);
     int completion_calls = 0;
     bool accepted = false;
-    Require(Access::PostCoupledPush(*sender, 7, [&](bool ok) {
+    Require(Access::PostCoupledPush(*sender, cid, [&](bool ok) {
         ++completion_calls;
         accepted = ok;
         return ok;
@@ -2958,8 +3026,24 @@ void TestPathRuntimeStatsAggregateCarriersByStablePathId() {
         "path RTT uses the lowest sampled SRTT across active carriers");
 }
 
-int main() {
+int main(int argc, char** argv) {
     try {
+        if (argc == 2 && std::strcmp(argv[1], "--multipath-routing") == 0) {
+            TestIntentBandwidthKeepsEligibleCustomAndLastRoutes();
+            TestIntentBandwidthFallbackReservesPrimaryLatencyPath();
+            TestIntentCarrierRecoveryAndDuplicateDelivery();
+            TestBulkRepairDoesNotBlockInteractiveFlow();
+            TestMultipathSchedulerUsesPeerOutstandingAndFailoverCredit();
+            TestFailoverKeepsSurvivorWhenPrimaryRejoins();
+            TestFailoverCanStartBeforeStandbyJoins();
+            TestVmuxAckFeedsSchedulerAndPathSnapshot();
+            TestStaleCapacityFallsBackToDeliveryBdp();
+            TestStaleCapacityKeepsMeasuredBdpAboveStartupWindow();
+            TestFreshCapacityDoesNotBypassAdaptiveFlightCredit();
+            std::cout << "vmux_multipath_routing_test: ok" << std::endl;
+            return 0;
+        }
+
         TestIngressReceiveBuffer(0);
         TestIngressReceiveBuffer(32 << 10);
         TestIngressReceiveBuffer(1 << 20);
@@ -3003,6 +3087,7 @@ int main() {
         TestFastRetransmitOffByDefaultIgnoresDupAckHoles();
         TestFirstFastRetryUsesTheOriginalCarrierFeedbackTime();
         TestFastRetryBudgetExpiresOnlyAfterDistinctAttempts();
+        TestIntentBandwidthKeepsEligibleCustomAndLastRoutes();
         TestIntentBandwidthFallbackReservesPrimaryLatencyPath();
         TestReliableFlowWriteFailurePreservesRetainedPayload();
         TestBulkRepairDoesNotBlockInteractiveFlow();

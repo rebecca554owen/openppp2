@@ -1,8 +1,10 @@
 #include "vmux.h"
 #include "vmux_net.h"
 #include "vmux_skt.h"
+#include <ppp/app/mux/MuxIntentRouting.h>
 #include <ppp/configurations/AppConfiguration.h>
 #include <ppp/transmissions/TransmissionFrameLimits.h>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -950,7 +952,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                 snapshot.paths.emplace_back(std::move(path));
             }
 
-            const size_t live_carriers = count_live_carriers();
+            AdaptiveCreditBatch credit_batch{now, count_live_carriers()};
             for (const vmux_linklayer_ptr& link : rx_links_) {
                 if (!link || !link->schedulable() || !link->path_runtime_counters_) continue;
                 const auto telemetry = get_link_telemetry(*link, now);
@@ -968,7 +970,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                 carrier.queued_bytes = link->queued_bytes_;
                 carrier.wire_inflight_bytes = telemetry.wire_inflight_bytes;
                 carrier.send_credit_bytes = scheduler_policy == 0 && reliability_on_
-                    ? adaptive_send_credit(*link, telemetry, live_carriers) : local_send_credit(*link);
+                    ? adaptive_send_credit(*link, telemetry, credit_batch) : local_send_credit(*link);
                 carrier.rtt_ms = telemetry.srtt_ms;
                 carrier.jitter_ms = telemetry.jitter_ms;
                 carrier.queue_delay_ms = telemetry.queue_delay_ms;
@@ -1642,16 +1644,16 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
     }
 
     uint64_t vmux_net::adaptive_send_credit(vmux_linklayer& link,
-        const ppp::app::multipath::PathTelemetry& telemetry, size_t live_carriers, uint64_t frame_bytes) noexcept {
+        const ppp::app::multipath::PathTelemetry& telemetry, AdaptiveCreditBatch& batch) noexcept {
         using Scheduler = ppp::app::multipath::PathScheduler;
-        const auto probe_runtime = multipath_scheduler_.GetProbeRuntime();
         const auto session_free = rtx_cap_bytes_ - std::min(rtx_cap_bytes_, rtx_.bytes());
         const auto local_credit = std::min<uint64_t>(
-            local_send_credit(link, frame_bytes),
+            local_send_credit(link, batch.frame_bytes),
             session_free);
-        if (live_carriers <= 1 || local_credit == 0 || !telemetry.at_capacity) {
+        if (batch.live_carriers <= 1 || local_credit == 0 || !telemetry.at_capacity) {
             return local_credit;
         }
+        const auto probe_runtime = multipath_scheduler_.GetProbeRuntime();
         // Delivery materially below a fresh capacity sample means the BDP
         // target itself may be the ceiling under test. The scheduler's own
         // probe budget bounds the extra flight, and the live probe remainder
@@ -1683,46 +1685,51 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                 multipath_scheduler_.ProbeBurstBytes(),
                 Scheduler::LinkWriteHighWaterCeilingBytes);
         };
-        // Build a stateless session borrow plan from the active carriers. Both
-        // tx_link_pick and the published runtime statistics call this same
-        // function, so their send-credit values share this policy. A plan that
-        // cannot be built (too many carriers) falls through to the legacy
-        // per-carrier adaptive limit below.
-        const auto now = now_tick();
-        Scheduler::FlightCreditRequest requests[Scheduler::MaxCandidates] = {};
-        Scheduler::FlightCreditAllocation allocations[Scheduler::MaxCandidates] = {};
-        std::size_t count = 0;
-        bool overflow = false;
-        for (const vmux_linklayer_ptr& other : rx_links_) {
-            if (!other || other->id_ == 0 || !is_linklayer_active(other)) continue;
-            if (count >= Scheduler::MaxCandidates) {
-                overflow = true;
-                break;
-            }
-            const auto other_telemetry = other.get() == &link
-                ? telemetry : get_link_telemetry(*other, now);
-            auto& request = requests[count];
-            request = Scheduler::MakeFlightCreditRequest(other->id_,
-                other_telemetry, true, now,
-                discovery_budget_for(*other, other_telemetry));
-            // Below BDP the measured demand already covers at least one BDP
-            // plus headroom. Reserve its ordinary share, but no borrowed bytes.
-            request.borrow_eligible =
-                other_telemetry.at_capacity &&
-                local_send_credit(*other, frame_bytes) != 0;
-            ++count;
-        }
-        if (!overflow && count != 0 &&
-            Scheduler::BuildFlightCreditPlan(rtx_cap_bytes_, requests, count,
-                PPP_MUX_LINK_BYTE_HIGH_WATER, sizeof(vmux_hdr) + max_buffers_size,
-                allocations, rtx_.bytes()) == count) {
-            for (std::size_t i = 0; i < count; ++i) {
-                if (allocations[i].id != link.id_) continue;
-                if (allocations[i].eligible) {
-                    return std::min(local_credit, allocations[i].credit_bytes);
+        // The whole session uses one stateless plan. Cache it only in the
+        // batch so computing a credit per eligible candidate doesn't rebuild
+        // the same plan and read every other carrier's telemetry each time.
+        if (!batch.plan) {
+            auto& plan = batch.plan.emplace();
+            Scheduler::FlightCreditRequest requests[Scheduler::MaxCandidates] = {};
+            std::size_t count = 0;
+            bool overflow = false;
+            for (const vmux_linklayer_ptr& other : rx_links_) {
+                if (!other || other->id_ == 0 || !is_linklayer_active(other)) continue;
+                if (count >= Scheduler::MaxCandidates) {
+                    overflow = true;
+                    break;
                 }
-                break;
+                const auto other_telemetry = other.get() == &link
+                    ? telemetry : get_link_telemetry(*other, batch.now_ms);
+                auto& request = requests[count];
+                request = Scheduler::MakeFlightCreditRequest(other->id_,
+                    other_telemetry, true, batch.now_ms,
+                    discovery_budget_for(*other, other_telemetry));
+                // A below-BDP carrier retains its ordinary share without borrowing.
+                request.borrow_eligible = other_telemetry.at_capacity &&
+                    local_send_credit(*other, batch.frame_bytes) != 0;
+                ++count;
             }
+            if (!overflow && count != 0) {
+                Scheduler::FlightCreditAllocation allocations[Scheduler::MaxCandidates] = {};
+                const auto written = Scheduler::BuildFlightCreditPlan(rtx_cap_bytes_, requests, count,
+                    PPP_MUX_LINK_BYTE_HIGH_WATER, sizeof(vmux_hdr) + max_buffers_size,
+                    allocations, rtx_.bytes());
+                for (std::size_t i = 0; i < written; ++i) {
+                    const auto& allocation = allocations[i];
+                    plan.allocations[i] = {allocation.credit_bytes, allocation.id, allocation.eligible};
+                }
+                plan.count = written;
+            }
+        }
+        const auto& plan = *batch.plan;
+        for (std::size_t i = 0; i < plan.count; ++i) {
+            const auto& allocation = plan.allocations[i];
+            if (allocation.id != link.id_) continue;
+            if (allocation.eligible) {
+                return std::min(local_credit, allocation.credit_bytes);
+            }
+            break;
         }
         // Legacy fallback: the plan could not be built or had no allocation
         // for this carrier, so keep the old equal-share adaptive limit.
@@ -1732,7 +1739,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         const auto observed_rtt = telemetry.srtt_ms != 0
             ? std::optional<std::uint64_t>(telemetry.srtt_ms) : std::nullopt;
         const auto flight_credit = Scheduler::AdaptiveFlightCredit(
-            rtx_cap_bytes_, live_carriers, telemetry.bdp_bytes, telemetry.wire_inflight_bytes,
+            rtx_cap_bytes_, batch.live_carriers, telemetry.bdp_bytes, telemetry.wire_inflight_bytes,
             telemetry.scheduling_weight, PPP_MUX_LINK_BYTE_HIGH_WATER,
             sizeof(vmux_hdr) + max_buffers_size, discovery_budget, min_rtt, observed_rtt);
         return std::min(local_credit, flight_credit);
@@ -1785,6 +1792,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             const bool large_latency_payload = intent_routing_enabled() && ordering_mode_ == ordering_flow_v2 &&
                 reliability_on_ && intent == ppp::app::mux::TcpIntent::Latency && length > 4096;
             const auto now = now_tick();
+            AdaptiveCreditBatch credit_batch{now, live_carriers, static_cast<std::uint64_t>(std::max(0, length))};
             const auto scheduler_sequence = ++scheduler_selection_sequence_;
             const bool trace_enabled = scheduler_trace_writer().enabled;
             std::vector<SchedulerTraceLinkSample> trace_links;
@@ -1833,7 +1841,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                 auto send_credit = intent == ppp::app::mux::TcpIntent::Latency
                     ? local_send_credit(*link, length)
                     : adaptive_payload
-                        ? adaptive_send_credit(*link, telemetry, live_carriers, length)
+                        ? adaptive_send_credit(*link, telemetry, credit_batch)
                         : local_send_credit(*link, length);
                 if (large_latency_payload) {
                     const auto limit = static_cast<std::uint64_t>(PPP_MUX_LINK_BYTE_HIGH_WATER);
@@ -1863,269 +1871,25 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                     link->last_active_.load(std::memory_order_acquire));
                 candidates.emplace_back(std::move(candidate));
             }
-            // Keep the complete candidate vector so the scheduler's fairness,
-            // probe and generation trackers remain valid across intent epochs.
-            // Intent routing only narrows eligibility for the current pick.
-            // Cross-carrier intent pools require independent per-flow DSNs.
-            // Legacy compat ordering has one session-global sequence space and
-            // would turn a low-latency/bulk split into session-wide HoL.
-            // Keep the first small application payloads on the lowest-RTT
-            // group while behavior sampling is still unknown. Restrict this
-            // to data frames so ACK/FIN/control traffic keeps the normal
-            // credit scheduler and cannot starve a narrow carrier.
-            const bool small_unknown_latency = intent_routing_enabled() &&
-                ordering_mode_ == ordering_flow_v2 && new_payload &&
-                intent == ppp::app::mux::TcpIntent::Unknown &&
-                length > 0 && length <= 4096;
-            const ppp::app::mux::TcpIntent policy_intent =
-                small_unknown_latency ? ppp::app::mux::TcpIntent::Latency : intent;
-            const bool intent_filter = intent_routing_enabled() &&
-                ordering_mode_ == ordering_flow_v2 &&
-                policy_intent != ppp::app::mux::TcpIntent::Unknown;
-            if (intent_routing_enabled() && ordering_mode_ == ordering_flow_v2 &&
-                std::any_of(candidates.begin(), candidates.end(), [](const Scheduler::Candidate& candidate) {
-                    return candidate.eligible && !candidate.intent_probe_timed_out;
-                })) {
-                for (auto& candidate : candidates) {
-                    if (candidate.intent_probe_timed_out) candidate.eligible = false;
-                }
-            }
-            std::vector<bool> base_eligibility;
-            std::vector<std::string> latency_groups;
-            const std::size_t group_width = std::max<std::size_t>(1, candidates.size() / 3);
-            const auto group_name = [&](std::size_t index) {
-                if (!candidates[index].path_id.empty()) return candidates[index].path_id;
-                return std::string("path") + std::to_string(index / group_width + 1);
+            // The intent policy only narrows the current pick; keep all
+            // candidates available to scheduler trackers and diagnostics.
+            const ppp::app::mux::MuxIntentPathInput input{
+                intent_routing_enabled() && ordering_mode_ == ordering_flow_v2,
+                new_payload, intent, now, static_cast<std::uint64_t>(std::max(0, length)),
+                intent_config_.hold_ms, PPP_MUX_LINK_BYTE_HIGH_WATER
             };
-            const auto latency_rtt = [](const Scheduler::Candidate& candidate) noexcept {
-                if (candidate.intent_probe_rtt_ms != 0) return candidate.intent_probe_rtt_ms;
-                return candidate.min_rtt_ms.value_or(candidate.rtt_ms.value_or(500));
-            };
-            bool bandwidth_preferred_warming = false;
-            std::uint16_t alternate_latency_reserve = 0;
-            if (intent_filter) {
-                const bool latency = policy_intent == ppp::app::mux::TcpIntent::Latency;
-                base_eligibility.resize(candidates.size());
-                std::vector<std::size_t> eligible;
-                eligible.reserve(candidates.size());
-                for (std::size_t i = 0; i < candidates.size(); ++i) {
-                    base_eligibility[i] = candidates[i].eligible;
-                    if (candidates[i].eligible) eligible.emplace_back(i);
-                }
-                if (latency) {
-                    std::stable_sort(eligible.begin(), eligible.end(), [&](std::size_t a, std::size_t b) {
-                        const auto left = latency_rtt(candidates[a]);
-                        const auto right = latency_rtt(candidates[b]);
-                        return left == right ? group_name(a) < group_name(b) : left < right;
-                    });
-                    for (const auto index : eligible) {
-                        const auto group = group_name(index);
-                        if (std::find(latency_groups.begin(), latency_groups.end(), group) == latency_groups.end()) {
-                            latency_groups.emplace_back(group);
-                        }
-                    }
-                    eligible.erase(std::remove_if(eligible.begin(), eligible.end(), [&](std::size_t index) {
-                        return group_name(index) != latency_groups.front();
-                    }), eligible.end());
-                }
-                // At startup the high-capacity group may have no data sample.
-                // Keep that group as the bulk default while it is warming.
-                else if (candidates.size() >= 3) {
-                    const auto rate = [](const Scheduler::Candidate& c) noexcept {
-                        if (c.capacity_known && c.throughput_bytes_per_second) {
-                            return *c.throughput_bytes_per_second;
-                        }
-                        return c.delivery_rate_bytes_per_second.value_or(
-                            c.throughput_bytes_per_second.value_or(0));
-                    };
-                    auto group_rate = [&](const std::string& group) noexcept {
-                        std::uint64_t best = 0;
-                        for (const auto index : eligible) {
-                            if (group_name(index) == group) {
-                                best = std::max(best, rate(candidates[index]));
-                            }
-                        }
-                        return best;
-                    };
-                    const auto group_sent_bytes = [&](const std::string& group) noexcept {
-                        std::uint64_t total = 0;
-                        for (const auto index : eligible) {
-                            if (group_name(index) == group) {
-                                total = std::max(total, candidates[index].sent_payload_bytes);
-                            }
-                        }
-                        return total;
-                    };
-                    std::string preferred_group = "path3";
-                    const auto preferred_rate = group_rate(preferred_group);
-                    const auto alternate_rate = group_rate("path2");
-                    constexpr std::uint64_t min_mature_rate = 256 * 1024;
-                    const bool preferred_available = std::any_of(eligible.begin(), eligible.end(),
-                        [&](std::size_t index) { return group_name(index) == preferred_group; });
-                    std::size_t alternate_carriers = 0;
-                    for (const auto index : eligible) {
-                        if (group_name(index) != "path2") continue;
-                        ++alternate_carriers;
-                        alternate_latency_reserve = std::max(alternate_latency_reserve, candidates[index].id);
-                    }
-                    const bool alternate_available = alternate_carriers != 0;
-                    // Keep a stable, independent RTT hedge off the bulk TCP
-                    // send queue during fallback. A single survivor must
-                    // continue servicing both intents.
-                    if (alternate_carriers < 2) alternate_latency_reserve = 0;
-                    const bool saturated = preferred_available && std::none_of(
-                        eligible.begin(), eligible.end(), [&](std::size_t index) {
-                            const auto& candidate = candidates[index];
-                            return group_name(index) == preferred_group &&
-                                (candidate.unacked_bytes == 0 || !candidate.min_rtt_ms || !candidate.rtt_ms ||
-                                 *candidate.rtt_ms / 3 < *candidate.min_rtt_ms);
-                        });
-                    const bool preferred_sampled = group_sent_bytes(preferred_group) >= (4u << 20);
-                    const bool rate_collapsed = preferred_rate >= min_mature_rate && alternate_rate / 2 > preferred_rate;
-                    // After the hold, give the preferred path a probe interval
-                    // to measure its new load. A drained carrier can still have
-                    // a high EWMA from its previous flight.
-                    constexpr auto probe_interval = ppp::app::mux::MuxIntentPathProbe::IntervalMs;
-                    const bool first_demotion = bandwidth_reprobe_after_ms_ == 0;
-                    const bool probe_complete = first_demotion || now >= bandwidth_reprobe_after_ms_ + probe_interval;
-                    const bool pressured = alternate_available && preferred_sampled && probe_complete &&
-                        (saturated || (first_demotion && rate_collapsed));
-                    // A single ACK or an initial rate sample can be distorted
-                    // by startup or carrier reordering. The first demotion
-                    // requires a full interval of pressure. Later recovery
-                    // already has its own bounded probe before switching.
-                    if (!pressured) {
-                        bandwidth_pressure_since_ms_ = 0;
-                    }
-                    else if (!first_demotion || (bandwidth_pressure_since_ms_ != 0 &&
-                            now - bandwidth_pressure_since_ms_ >= probe_interval)) {
-                        bandwidth_reprobe_after_ms_ = now + intent_config_.hold_ms;
-                        bandwidth_pressure_since_ms_ = 0;
-                        ppp::telemetry::Count(saturated ? "mux.intent.bandwidth_queue_hold" :
-                            "mux.intent.bandwidth_rate_hold", 1);
-                    }
-                    else if (bandwidth_pressure_since_ms_ == 0) {
-                        bandwidth_pressure_since_ms_ = now;
-                    }
-                    if (alternate_available && now < bandwidth_reprobe_after_ms_) {
-                        preferred_group = "path2";
-                    }
-                    else if (alternate_available && !probe_complete) {
-                        // Sample the recovering path without immediately
-                        // refilling its old bulk queue. Remaining traffic can
-                        // use the alternate until a fresh probe interval ends.
-                        constexpr uint64_t trial_window = PPP_MUX_LINK_BYTE_HIGH_WATER;
-                        for (const auto index : eligible) {
-                            if (group_name(index) != preferred_group) continue;
-                            auto& candidate = candidates[index];
-                            const auto room = trial_window - std::min(trial_window, candidate.unacked_bytes);
-                            candidate.send_credit_bytes = std::min(candidate.send_credit_bytes.value_or(0), room);
-                        }
-                    }
-                    bandwidth_preferred_warming = preferred_group == "path3" &&
-                        preferred_available && preferred_rate < min_mature_rate && probe_complete;
-                    eligible.erase(std::remove_if(eligible.begin(), eligible.end(), [&](std::size_t index) {
-                        return group_name(index) != preferred_group || candidates[index].id == alternate_latency_reserve;
-                    }), eligible.end());
-                }
-                // Keep latency traffic on its preferred path until every
-                // carrier in the group has exhausted its credit.
-                const std::size_t keep = latency ? eligible.size() : std::min<std::size_t>(eligible.size(), 2);
-                std::sort(eligible.begin(), eligible.end(), [&](std::size_t left, std::size_t right) {
-                    const auto& a = candidates[left];
-                    const auto& b = candidates[right];
-                    if (policy_intent == ppp::app::mux::TcpIntent::Latency) {
-                        const auto as = latency_rtt(a);
-                        const auto bs = latency_rtt(b);
-                        if (as != bs) return as < bs;
-                    }
-                    else {
-                        const auto rate = [](const Scheduler::Candidate& c) noexcept {
-                            if (c.capacity_known && c.throughput_bytes_per_second) {
-                                return *c.throughput_bytes_per_second;
-                            }
-                            return c.delivery_rate_bytes_per_second.value_or(
-                                c.throughput_bytes_per_second.value_or(0));
-                        };
-                        const auto ar = rate(a);
-                        const auto br = rate(b);
-                        if (ar != br) return ar > br;
-                        const auto ac = a.send_credit_bytes.value_or(0);
-                        const auto bc = b.send_credit_bytes.value_or(0);
-                        if (ac != bc) return ac > bc;
-                    }
-                    // At startup several carriers can have identical unknown
-                    // measurements.  Keep latency flows on the first carrier
-                    // group, while bandwidth flows start on the later carrier
-                    // group.  Using the reverse stable id tie-break for bulk
-                    // traffic prevents a narrow first path from filling the
-                    // flow-v2 reorder window before its capacity sample is
-                    // available.  Once measurements are fresh, the rate/RTT
-                    // comparisons above determine the order.
-                    return policy_intent == ppp::app::mux::TcpIntent::Bandwidth
-                        ? a.id > b.id : a.id < b.id;
-                });
-                std::vector<bool> keep_link(candidates.size(), false);
-                for (std::size_t i = 0; i < std::min(keep, eligible.size()); ++i) {
-                    keep_link[eligible[i]] = true;
-                }
-                for (std::size_t i = 0; i < candidates.size(); ++i) {
-                    candidates[i].eligible = candidates[i].eligible && keep_link[i];
-                }
-            }
-
             multipath_scheduler_.SetProbeDiagnosticsEnabled(trace_enabled);
-            auto selected = multipath_scheduler_.Select(failover
-                ? Scheduler::Policy::Failover : Scheduler::Policy::Adaptive,
-                candidates, now, static_cast<std::uint64_t>(std::max(0, length)));
-            if (intent_filter && selected.status != Scheduler::Status::Selected) {
-                const bool preferred_out_of_credit = selected.status == Scheduler::Status::Backpressure;
-                // A stale metric or a concurrent carrier retirement must never
-                // strand a classified flow. Try the remaining intent groups
-                // in order, and leave the frame queued when every group is
-                // out of credit. Opening the complete candidate set here
-                // would turn a credit fallback into cross-intent leakage.
-                if (policy_intent == ppp::app::mux::TcpIntent::Latency) {
-                    for (std::size_t rank = 1; rank < latency_groups.size(); ++rank) {
-                        for (std::size_t i = 0; i < candidates.size(); ++i) {
-                            candidates[i].eligible = base_eligibility[i] && group_name(i) == latency_groups[rank];
-                        }
-                        selected = multipath_scheduler_.Select(multipath_policy == 1
-                            ? Scheduler::Policy::Failover : Scheduler::Policy::Adaptive,
-                            candidates, now, static_cast<std::uint64_t>(std::max(0, length)));
-                        if (selected.status == Scheduler::Status::Selected) break;
-                    }
-                }
-                else if (candidates.size() >= 3) {
-                    // Keep normal bandwidth fallback on the middle path. The
-                    // low-latency path is reserved for latency flows while
-                    // any higher-capacity path remains live. Falling back to
-                    // path1 here can consume its entire flight credit and
-                    // make a subsequent web request migrate to a high-RTT
-                    // path merely because the bulk flow arrived first.
-                    if (!bandwidth_preferred_warming) {
-                        for (std::size_t i = 0; i < candidates.size(); ++i) {
-                            candidates[i].eligible = base_eligibility[i] && group_name(i) == "path2" &&
-                                candidates[i].id != alternate_latency_reserve;
-                        }
-                        selected = multipath_scheduler_.Select(multipath_policy == 1
-                            ? Scheduler::Policy::Failover : Scheduler::Policy::Adaptive,
-                            candidates, now, static_cast<std::uint64_t>(std::max(0, length)));
-                    }
-                }
-                if (selected.status != Scheduler::Status::Selected && candidates.size() < 3) {
-                    for (std::size_t i = 0; i < candidates.size(); ++i) {
-                        candidates[i].eligible = base_eligibility[i];
-                    }
-                }
+            const auto routed = ppp::app::mux::SelectMuxIntentPath(multipath_scheduler_,
+                failover ? Scheduler::Policy::Failover : Scheduler::Policy::Adaptive,
+                candidates, input, bandwidth_reprobe_after_ms_, bandwidth_pressure_since_ms_);
+            const auto& selected = routed.selected;
+            if (routed.hold != ppp::app::mux::MuxBandwidthHold::None) {
+                ppp::telemetry::Count(routed.hold == ppp::app::mux::MuxBandwidthHold::Queue
+                    ? "mux.intent.bandwidth_queue_hold" : "mux.intent.bandwidth_rate_hold", 1);
+            }
+            if (routed.fallback) {
                 ppp::telemetry::Count("mux.intent.fallback", 1);
-                if (selected.status != Scheduler::Status::Selected && candidates.size() < 3) {
-                    selected = multipath_scheduler_.Select(multipath_policy == 1
-                        ? Scheduler::Policy::Failover : Scheduler::Policy::Adaptive,
-                        candidates, now, static_cast<std::uint64_t>(std::max(0, length)));
-                }
-                if (intent_runtime_stats_.RecordCreditFallback(preferred_out_of_credit,
-                        selected.status == Scheduler::Status::Selected)) {
+                if (intent_runtime_stats_.RecordCreditFallback(routed.credit_fallback, true)) {
                     ppp::telemetry::Count("mux.intent.credit_fallback", 1);
                 }
             }
@@ -2760,7 +2524,15 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         const bool bytes_full = max_pending_bytes > 0 &&
             (pending_bytes >= max_pending_bytes ||
                 secure_bytes > static_cast<std::size_t>(max_pending_bytes - pending_bytes));
-        if (items_full || bytes_full) {
+        // Honor the single empty-queue Write admitted by available_write_credit
+        // for ordinary accelerated carriers. Only the real encoder can decide
+        // the encoded size; WriteBytes still enforces its hard limit and a
+        // rejection is delivered through the normal write completion.
+        // This is not a bypass for secure records or any pending/posted write.
+        const bool ordinary_empty_attempt = bytes_full && base_.acceleration_ &&
+            pending_items == 0 && pending_bytes == 0 && outstanding_writes == 0 && linklayer->queued_bytes_ == 0 &&
+            transmission->GetAuthenticatedCarrierMethod() != ppp::transmissions::AuthenticatedCarrierMethod::MultipathNoiseV1;
+        if (items_full || (bytes_full && !ordinary_empty_attempt)) {
             ppp::telemetry::Count("mux.link.write_queue_backpressure", 1);
             ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "mux",
                 "write queue backpressure path=%s link=%u packet=%d outstanding_writes=%zu pending_items=%d max_items=%d pending_bytes=%d max_bytes=%d",
