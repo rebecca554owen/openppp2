@@ -371,6 +371,71 @@ class PathTelemetryTest(unittest.TestCase):
             self.assertEqual(path["socket"]["tcp_sent_delta_bytes"], 1800)
             self.assertEqual(path["ack_delivery"]["tcp_acked_delta_bytes"], 800)
 
+
+    def test_download_uses_client_path_ids_even_if_peer_labels_are_reply(self) -> None:
+        # Carrier id is not the path ordinal, and each endpoint's generation
+        # counter is its own. A nameless carrier with the ordinal id must not
+        # compete with the verified carrier attached to the client path.
+        for decoy in (False, True):
+            with self.subTest(decoy=decoy):
+                item = self._download_path_window(decoy=decoy)
+                self.assertEqual(item["matched_carriers"], 1)
+                vmux = item["vmux"]
+                self.assertEqual(vmux["sender"], "server")
+                self.assertTrue(vmux["stable"])
+                self.assertEqual(vmux["link_ids"], [41])
+                self.assertEqual(vmux["selection_count"], 8)
+                self.assertEqual(vmux["write_submitted_bytes"], 4000)
+                self.assertEqual(vmux["write_completed_bytes"], 3800)
+                self.assertEqual(vmux["queued_bytes"], 300)
+                self.assertEqual(item["unique_vmux_payload_bytes"], 700)
+
+    def test_download_does_not_guess_an_unverified_sender_carrier(self) -> None:
+        for change in ("client_generation", "server_generation", "session"):
+            with self.subTest(change=change):
+                item = self._download_path_window(decoy=True, change=change)
+                vmux = item["vmux"]
+                self.assertFalse(vmux["stable"])
+                self.assertIsNone(vmux["selection_count"])
+                self.assertIsNone(vmux["write_submitted_bytes"])
+                self.assertIsNone(vmux["write_completed_bytes"])
+                self.assertNotIn(3, vmux["link_ids"])
+
+    def _download_path_window(self, *, decoy: bool, change: str = "") -> dict:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            (output / "topology.json").write_text(json.dumps({"paths": [
+                {"id": "path3", "client_ip": "10.43.0.1", "server_ip": "10.70.0.13"},
+            ]}))
+            write_ndjson(output / "download-wire.ndjson", [{
+                "start_monotonic_ms": 3000,
+                "end_monotonic_ms": 4000,
+                "tbf_bytes": {"path3": 4500},
+            }])
+            client = [stats_sample(3000, 1000, 0, 2, 0), stats_sample(4000, 1000, 0, 2, 0)]
+            server = [stats_sample(3000, 1000, 0, 2, 100), stats_sample(4000, 5000, 0, 10, 300)]
+            for sample in client:
+                sample["runtime"]["multipath"]["links"][0].update(
+                    path_id="path3", link_id=41, generation=7)
+            for sample in server:
+                links = sample["runtime"]["multipath"]["links"]
+                links[0].update(path_id="reply", link_id=41, generation=91)
+                if decoy:
+                    links.insert(0, dict(links[0], path_id="", link_id=3, generation=50,
+                                         tx_bytes=50000, queued_bytes=9900))
+            client[1]["runtime"]["multipath"]["links"][0]["rx_unique_payload_bytes"] = 700
+            if change == "client_generation":
+                client[1]["runtime"]["multipath"]["links"][0]["generation"] = 8
+            elif change == "server_generation":
+                server[1]["runtime"]["multipath"]["links"][-1]["generation"] = 92
+            elif change == "session":
+                server[1]["runtime"]["multipath"]["vmux_session_id"] = 99
+            write_ndjson(output / "client-stats.ndjson", client)
+            write_ndjson(output / "server-stats.ndjson", server)
+            run.record_path_windows(output)
+            row = json.loads((output / "path-telemetry.ndjson").read_text())
+            return row["paths"]["path3"]
+
     def test_missing_socket_metrics_stays_null(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)

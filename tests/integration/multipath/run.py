@@ -1285,18 +1285,15 @@ def socket_window_alignment(records: list[dict], role: str, path_id: str, paths:
     return result
 
 
-def path_carrier_snapshot(sample: dict, path_id: str) -> dict:
-    """Aggregate one path's VMUX carrier links at one stats sample.
-
-    Server snapshots may not carry client path tokens. The fixture creates
-    links in path order, so link ids 1..N are a deterministic fallback for
-    download diagnostics only.
-    """
-    links = [link for link in sample.get("links", [])
-             if isinstance(link, dict) and
-             (link.get("path_id") == path_id or
-              (not link.get("path_id") and
-               link.get("link_id") == int(path_id.removeprefix("path"))))]
+def path_carrier_snapshot(sample: dict, link_ids: set[int]) -> dict:
+    """Aggregate only the already matched carriers in this endpoint's sample."""
+    links = [link for link in (sample.get("links") or [])
+             if isinstance(link, dict) and type(link.get("link_id")) is int
+             and link["link_id"] in link_ids]
+    if (not link_ids or len(links) != len(link_ids)
+            or {link["link_id"] for link in links} != link_ids
+            or any(type(link.get("generation")) is not int for link in links)):
+        return {"identity": [], "values": {}}
     identity = sorted((link.get("link_id"), link.get("generation")) for link in links)
     values = {}
     for field in CARRIER_COUNTER_FIELDS + CARRIER_STATE_FIELDS:
@@ -1316,10 +1313,10 @@ def _carrier_delta(first: dict, last: dict, field: str) -> int | None:
 
 
 def vmux_window_alignment(sender_start: dict, sender_end: dict, path_id: str,
-                          sender_role: str) -> dict:
-    """Align VMUX scheduling and write counters for one path and wire window."""
-    first = path_carrier_snapshot(sender_start, path_id)
-    last = path_carrier_snapshot(sender_end, path_id)
+                          sender_role: str, link_ids: set[int]) -> dict:
+    """Align the sender's counters using shared-session client path identity."""
+    first = path_carrier_snapshot(sender_start, link_ids)
+    last = path_carrier_snapshot(sender_end, link_ids)
     submitted = _carrier_delta(first, last, "tx_bytes")
     queued_first = first["values"].get("queued_bytes")
     queued_last = last["values"].get("queued_bytes")
@@ -1408,7 +1405,7 @@ def record_path_windows(output: Path) -> dict:
                         "unique_vmux_payload_bytes": unique,
                         "matched_carriers": matched,
                         **sent,
-                        "vmux": vmux_window_alignment(tx[0], tx[1], path, sender_role),
+                        "vmux": vmux_window_alignment(tx[0], tx[1], path, sender_role, ids),
                         "socket": socket_alignment,
                         "ack_delivery": {
                             "role": sender_role,
