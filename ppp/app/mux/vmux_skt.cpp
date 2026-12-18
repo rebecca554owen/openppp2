@@ -1016,6 +1016,7 @@ namespace vmux {
                             // length, so keeping a mostly empty max-size buffer would let
                             // real memory exceed the window by up to 16x.
                             const int payload = static_cast<int>(bytes_transferred);
+                            tx_bytes_.fetch_add(static_cast<uint64_t>(payload), std::memory_order_relaxed);
                             mux_->observe_flow_intent(connection_id_,
                                 static_cast<std::size_t>(payload),
                                 static_cast<std::size_t>(payload), true);
@@ -1125,6 +1126,7 @@ namespace vmux {
         auto writing_cb =
             [self, this, tx_socket, payload, payload_size, socket_write_scope](const boost::system::error_code& ec, std::size_t bytes_transferred) noexcept {
                 if (!ec && bytes_transferred == static_cast<std::size_t>(payload_size)) {
+                    rx_bytes_.fetch_add(static_cast<uint64_t>(bytes_transferred), std::memory_order_relaxed);
                     ppp::diagnostics::datapath_perf::RecordVmuxSocketWriteCompleted(payload_size, socket_write_scope.Elapsed());
                 }
                 vmux_post_exec(mux_->context_, mux_->strand_, 

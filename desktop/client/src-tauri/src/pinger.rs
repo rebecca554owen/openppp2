@@ -27,20 +27,28 @@ pub enum ProbeError {
 }
 
 pub fn parse_probe_endpoint(server: &str) -> Result<ProbeEndpoint, ProbeError> {
-    if !server.starts_with("ppp://") {
-        return Err(ProbeError::InvalidScheme);
-    }
-    let body = server.strip_prefix("ppp://").unwrap_or_default();
-    let body = body
-        .strip_prefix("ws/")
-        .or_else(|| body.strip_prefix("wss/"))
-        .unwrap_or(body);
-    let parsed = Url::parse(&format!("ppp://{body}"))?;
+    let normalized = crate::config::normalize_kernel_server_uri(server);
+    let parsed = Url::parse(&normalized).map_err(|err| {
+        if !normalized.contains("://") {
+            ProbeError::InvalidScheme
+        } else {
+            ProbeError::InvalidUrl(err)
+        }
+    })?;
+    let default_port = match parsed.scheme() {
+        "ppp" | "tcp" => None,
+        "ws" => Some(80),
+        "wss" => Some(443),
+        _ => return Err(ProbeError::InvalidScheme),
+    };
     let host = parsed
         .host_str()
         .filter(|host| !host.is_empty())
         .ok_or(ProbeError::MissingEndpoint)?;
-    let port = parsed.port().ok_or(ProbeError::MissingEndpoint)?;
+    let port = parsed
+        .port()
+        .or(default_port)
+        .ok_or(ProbeError::MissingEndpoint)?;
     Ok(ProbeEndpoint {
         host: host
             .strip_prefix('[')

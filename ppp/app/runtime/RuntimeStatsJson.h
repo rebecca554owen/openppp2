@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace ppp {
     namespace app {
@@ -19,6 +20,20 @@ namespace ppp {
                 std::string grade = "Unknown";
                 std::uint64_t error_count = 0;
                 std::uint64_t success_count = 0;
+            };
+
+            struct RuntimeConnectionSnapshot final {
+                std::uint64_t id = 0;
+                std::string protocol;
+                std::string target;
+                std::string policy;
+                std::string proxy_type;
+                std::uint16_t local_port = 0;
+                std::uint64_t rx_bytes = 0;
+                std::uint64_t tx_bytes = 0;
+                std::uint64_t started_ms = 0;
+                std::uint32_t connect_ms = 0;
+                bool closed = false;
             };
 
             struct RuntimeStatsSample final {
@@ -37,6 +52,8 @@ namespace ppp {
                 RuntimeXtcpStats xtcp;
                 bool has_acceptance_boundary = false;
                 DatapathAcceptanceBoundaryRecord acceptance_boundary;
+                bool has_connections = false;
+                std::vector<RuntimeConnectionSnapshot> connections;
             };
 
             inline std::string SerializeRuntimeStats(
@@ -254,6 +271,26 @@ namespace ppp {
                     acceptance_boundary["xtcp_runtime_instance_id"] =
                         Json::UInt64(sample.acceptance_boundary.xtcp_runtime_instance_id);
                     root["acceptance_boundary"] = std::move(acceptance_boundary);
+                }
+
+                if (sample.has_connections) {
+                    Json::Value connections(Json::arrayValue);
+                    for (const auto& conn : sample.connections) {
+                        Json::Value item(Json::objectValue);
+                        item["id"] = Json::UInt64(conn.id);
+                        item["protocol"] = detail::ToRuntimeJsonString(conn.protocol);
+                        item["target"] = detail::ToRuntimeJsonString(conn.target);
+                        item["policy"] = detail::ToRuntimeJsonString(conn.policy);
+                        item["proxy_type"] = detail::ToRuntimeJsonString(conn.proxy_type);
+                        item["local_port"] = Json::UInt(conn.local_port);
+                        item["rx_bytes"] = Json::UInt64(conn.rx_bytes);
+                        item["tx_bytes"] = Json::UInt64(conn.tx_bytes);
+                        item["started_ms"] = Json::UInt64(conn.started_ms);
+                        item["connect_ms"] = Json::UInt(conn.connect_ms);
+                        item["closed"] = conn.closed;
+                        connections.append(std::move(item));
+                    }
+                    root["connections"] = std::move(connections);
                 }
 
                 Json::Reader reader;

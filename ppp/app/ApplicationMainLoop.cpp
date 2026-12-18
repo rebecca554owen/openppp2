@@ -824,6 +824,46 @@ bool PppApplication::OnTick(uint64_t now) noexcept {
                 sample.has_xtcp = true;
                 sample.xtcp = xtcp_stats;
             }
+
+            {
+                sample.has_connections = true;
+                struct {
+                    const char* kind;
+                    std::shared_ptr<VEthernetLocalProxySwitcher> switcher;
+                } proxy_sources[] = {
+                    { "http", client->GetHttpProxy() },
+                    { "socks", client->GetSocksProxy() },
+                };
+                static constexpr std::size_t kMaxStatsConnections = 128;
+                for (const auto& src : proxy_sources) {
+                    if (NULLPTR == src.switcher || sample.connections.size() >= kMaxStatsConnections) {
+                        continue;
+                    }
+                    std::vector<ppp::app::client::proxys::LocalProxyConnectionInfo> raw;
+                    src.switcher->SnapshotConnections(raw, kMaxStatsConnections - sample.connections.size());
+                    for (auto& info : raw) {
+                        ppp::app::runtime::RuntimeConnectionSnapshot snap;
+                        snap.id = info.id;
+                        snap.protocol = std::move(info.protocol);
+                        snap.target = info.target_host;
+                        if (info.target_port > 0) {
+                            if (snap.target.find(':') != std::string::npos && snap.target.front() != '[') {
+                                snap.target = "[" + snap.target + "]";
+                            }
+                            snap.target += ":" + std::to_string(info.target_port);
+                        }
+                        snap.policy = std::move(info.policy);
+                        snap.proxy_type = src.kind;
+                        snap.local_port = info.local_port;
+                        snap.rx_bytes = info.rx_bytes;
+                        snap.tx_bytes = info.tx_bytes;
+                        snap.started_ms = info.started_ms;
+                        snap.connect_ms = info.connect_ms;
+                        snap.closed = info.closed;
+                        sample.connections.emplace_back(std::move(snap));
+                    }
+                }
+            }
         }
         ppp::app::runtime::DatapathAcceptanceBoundaryRecord boundary;
         if (acceptance_boundary_.Poll(boundary)) {

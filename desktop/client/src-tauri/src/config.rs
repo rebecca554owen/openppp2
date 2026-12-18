@@ -19,23 +19,46 @@ pub fn build_node_config(node: &SubscriptionNode) -> Result<Value, ConfigError> 
     build_node_config_with_base(node, None)
 }
 
+pub fn normalize_kernel_server_uri(server: &str) -> String {
+    let trimmed = server.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("ppp://wss/") {
+        return format!("wss://{}", &trimmed["ppp://wss/".len()..]);
+    }
+    if lower.starts_with("ppp://ws/") {
+        return format!("ws://{}", &trimmed["ppp://ws/".len()..]);
+    }
+    trimmed.to_owned()
+}
+
+fn normalize_client_server(root: &mut Value) {
+    if let Some(client) = root.get_mut("client").and_then(Value::as_object_mut) {
+        if let Some(server) = client.get("server").and_then(Value::as_str) {
+            let normalized = normalize_kernel_server_uri(server);
+            client.insert("server".into(), Value::String(normalized));
+        }
+    }
+}
+
 pub fn build_node_config_with_base(
     node: &SubscriptionNode,
     base: Option<&str>,
 ) -> Result<Value, ConfigError> {
     if let Some(config) = &node.config {
-        return match config {
-            Value::Object(_) => Ok(config.clone()),
+        let mut root = match config {
+            Value::Object(_) => config.clone(),
             Value::String(encoded) => {
                 let value: Value = serde_json::from_str(encoded)?;
                 if value.is_object() {
-                    Ok(value)
+                    value
                 } else {
-                    Err(ConfigError::InvalidFullConfig)
+                    return Err(ConfigError::InvalidFullConfig);
                 }
             }
-            _ => Err(ConfigError::InvalidFullConfig),
+            _ => return Err(ConfigError::InvalidFullConfig),
         };
+        normalize_client_server(&mut root);
+        return Ok(root);
     }
     let Some(server) = &node.server else {
         return Err(ConfigError::InvalidCompactConfig);
@@ -70,7 +93,10 @@ pub fn build_node_config_with_base(
     if let Some(overrides) = node.client.as_ref().and_then(Value::as_object) {
         merge_object(client, overrides);
     }
-    client.insert("server".into(), Value::String(server.clone()));
+    client.insert(
+        "server".into(),
+        Value::String(normalize_kernel_server_uri(server)),
+    );
     if !client.get("mappings").is_some_and(Value::is_array) {
         client.insert("mappings".into(), Value::Array(Vec::new()));
     }
