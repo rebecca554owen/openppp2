@@ -4,7 +4,13 @@
   import { downloadText, redactText } from '../lib/security.js'
   export let state
   export let runtime
-  let query='', severity='all', session='all', paused=false, frozen=[], feedback='', container
+  export let searchQuery=''
+  let query=searchQuery, severity='all', session='all', paused=false, frozen=[], feedback='', container
+  let externalSearch=searchQuery
+  $: if (searchQuery !== externalSearch) {
+    externalSearch=searchQuery
+    query=searchQuery
+  }
   $: stream=paused ? frozen : state.events
   $: sessions=[...new Set(stream.map((event) => event.sessionId).filter((id) => id != null))]
   $: urls=[state.subscription.url,...(state.subscription.sources || []).map((s) => s.url)]
@@ -37,9 +43,10 @@
   </section>
 </div>
 <style>
-  .filters { padding:14px 16px; } .filters .select-input { width:auto; } .search { display:flex; align-items:center; gap:8px; flex:1 1 180px; min-width:0; }
-  .log-list { max-height:64vh; min-height:160px; overflow:auto; background:var(--surface); border-radius:0 0 12px 12px; border-top:1px solid var(--border); }
-  .log-row { display:grid; grid-template-columns:74px 64px minmax(0,1fr); gap:8px; padding:9px 16px; font-size:12px; border-bottom:1px solid var(--border); }
+  .filters { padding:10px 16px; } .filters .select-input { width:auto; } .search { display:flex; align-items:center; gap:8px; flex:1 1 180px; min-width:0; }
+  .log-list { max-height:64vh; min-height:160px; overflow:auto; background:var(--surface); border-radius:0 0 var(--radius) var(--radius); border-top:1px solid var(--border); }
+  .log-row { display:grid; grid-template-columns:74px 64px minmax(0,1fr); gap:8px; padding:7px 16px; font-size:11.5px; line-height:1.45; border-bottom:1px solid var(--border); transition: background-color var(--dur-fast) var(--ease-out); }
+  .log-row:hover { background:var(--surface-hover); }
   time,.log-row > span,.feedback { color:var(--text-2); } .feedback { padding:0 16px 10px; } code { overflow-wrap:anywhere; white-space:pre-wrap; } .fault { color:var(--red); }
   @media(max-width:600px) { .log-row { grid-template-columns:auto 1fr; } code { grid-column:1/-1; } .search { flex-basis:100%; } }
 </style>

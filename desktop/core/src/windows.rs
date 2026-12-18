@@ -1,6 +1,14 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostNetworkInfo {
+    pub physical_interface: String,
+    pub physical_gateway: String,
+    pub host_dns: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProxySettings {
     pub flags: u32,
@@ -511,15 +519,177 @@ mod native {
             .to_owned();
         Ok((!path.is_empty()).then_some(path))
     }
+
+    #[repr(C)]
+    struct MibTcpRowOwnerPid {
+        state: u32,
+        local_addr: u32,
+        local_port: u32,
+        remote_addr: u32,
+        remote_port: u32,
+        owning_pid: u32,
+    }
+
+    #[link(name = "iphlpapi")]
+    extern "system" {
+        fn GetExtendedTcpTable(
+            tcp_table: *mut c_void,
+            size: *mut u32,
+            order: i32,
+            af: u32,
+            table_class: u32,
+            reserved: u32,
+        ) -> u32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> *mut c_void;
+        fn QueryFullProcessImageNameW(
+            process: *mut c_void,
+            flags: u32,
+            exe_name: *mut u16,
+            size: *mut u32,
+        ) -> i32;
+    }
+
+    fn process_name_for_pid(pid: u32) -> Option<String> {
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        if pid == 0 {
+            return None;
+        }
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return None;
+            }
+            let mut buffer = vec![0u16; 512];
+            let mut size = buffer.len() as u32;
+            let ok = QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut size);
+            CloseHandle(handle);
+            if ok == 0 || size == 0 {
+                return None;
+            }
+            let full = String::from_utf16_lossy(&buffer[..size as usize]);
+            let basename = full.rsplit(['\\', '/']).next().unwrap_or(&full).trim();
+            (!basename.is_empty()).then(|| basename.to_owned())
+        }
+    }
+
+    pub fn lookup_tcp_processes() -> std::collections::HashMap<u16, String> {
+        const AF_INET: u32 = 2;
+        const TCP_TABLE_OWNER_PID_ALL: u32 = 5;
+        const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+        const NO_ERROR: u32 = 0;
+
+        let mut size: u32 = 0;
+        let first = unsafe {
+            GetExtendedTcpTable(
+                std::ptr::null_mut(),
+                &mut size,
+                0,
+                AF_INET,
+                TCP_TABLE_OWNER_PID_ALL,
+                0,
+            )
+        };
+        if first != ERROR_INSUFFICIENT_BUFFER || size < 4 {
+            return std::collections::HashMap::new();
+        }
+        let mut buffer = vec![0u8; size as usize + 1024];
+        let mut actual_size = buffer.len() as u32;
+        let status = unsafe {
+            GetExtendedTcpTable(
+                buffer.as_mut_ptr() as *mut c_void,
+                &mut actual_size,
+                0,
+                AF_INET,
+                TCP_TABLE_OWNER_PID_ALL,
+                0,
+            )
+        };
+        if status != NO_ERROR || actual_size < 4 {
+            return std::collections::HashMap::new();
+        }
+        let count = u32::from_ne_bytes([buffer[0], buffer[1], buffer[2], buffer[3]]) as usize;
+        let row_size = std::mem::size_of::<MibTcpRowOwnerPid>();
+        let max_rows = (actual_size as usize).saturating_sub(4) / row_size;
+        let rows = count.min(max_rows);
+        let current_pid = std::process::id();
+        let mut pid_names: std::collections::HashMap<u32, Option<String>> =
+            std::collections::HashMap::new();
+        let mut port_map = std::collections::HashMap::new();
+
+        for index in 0..rows {
+            let offset = 4 + index * row_size;
+            let row = unsafe {
+                std::ptr::read_unaligned(buffer.as_ptr().add(offset) as *const MibTcpRowOwnerPid)
+            };
+            if row.owning_pid == 0 || row.owning_pid == current_pid {
+                continue;
+            }
+            let local_port = u16::from_be((row.local_port & 0xFFFF) as u16);
+            if local_port == 0 {
+                continue;
+            }
+            // Prioritize loopback client sockets connecting to the local proxy listener.
+            let is_loopback = (row.local_addr & 0xFF) == 127;
+            if !is_loopback && port_map.contains_key(&local_port) {
+                continue;
+            }
+            let name = pid_names
+                .entry(row.owning_pid)
+                .or_insert_with(|| process_name_for_pid(row.owning_pid));
+            if let Some(name) = name {
+                port_map.insert(local_port, name.clone());
+            }
+        }
+        port_map
+    }
+
+    pub fn query_physical_network() -> super::HostNetworkInfo {
+        let script = concat!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ",
+            "$route = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | ",
+            "Sort-Object RouteMetric, InterfaceMetric | Select-Object -First 1; ",
+            "if (-not $route) { '{}' ; exit 0 }; ",
+            "$adapter = Get-NetAdapter -InterfaceIndex $route.InterfaceIndex -ErrorAction SilentlyContinue | Select-Object -First 1; ",
+            "$dns = (Get-DnsClientServerAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses; ",
+            "$name = if ($adapter) { if ($adapter.InterfaceDescription) { \"$($adapter.Name) ($($adapter.InterfaceDescription))\" } else { $adapter.Name } } else { '' }; ",
+            "$obj = @{ physicalInterface = $name; physicalGateway = [string]$route.NextHop; hostDns = (($dns | Select-Object -First 2) -join ' · ') }; ",
+            "$obj | ConvertTo-Json -Compress"
+        );
+        let Ok(output) = Command::new("powershell.exe")
+            .creation_flags(0x0800_0000)
+            .args(["-NoProfile", "-Command", script])
+            .output()
+        else {
+            return super::HostNetworkInfo::default();
+        };
+        if !output.status.success() {
+            return super::HostNetworkInfo::default();
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let cleaned = text.trim().trim_start_matches('\u{feff}');
+        serde_json::from_str(cleaned).unwrap_or_default()
+    }
 }
 
 pub const ALREADY_RUNNING: &str = "OpenPPP2 Client is already running";
 
 #[cfg(windows)]
 pub use native::{
-    activate_existing, administrator, autostart, elevate, instance, pick_executable, query_proxy,
-    set_proxy, InstanceGuard,
+    activate_existing, administrator, autostart, elevate, instance, lookup_tcp_processes,
+    pick_executable, query_physical_network, query_proxy, set_proxy, InstanceGuard,
 };
+#[cfg(not(windows))]
+pub fn lookup_tcp_processes() -> std::collections::HashMap<u16, String> {
+    std::collections::HashMap::new()
+}
+#[cfg(not(windows))]
+pub fn query_physical_network() -> HostNetworkInfo {
+    HostNetworkInfo::default()
+}
 #[cfg(not(windows))]
 pub fn activate_existing(_: &str, _: &str) {}
 #[cfg(not(windows))]

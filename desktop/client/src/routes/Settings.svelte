@@ -132,15 +132,20 @@
 </div>
 
 <style>
-  .page,.tab-content { display:grid; gap:16px; min-width:0; } .tab-content > * { min-width:0; }
-  .setting-row { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:56px; border-bottom:1px solid var(--border); }
+  .page,.tab-content { display:grid; gap:12px; min-width:0; } .tab-content > * { min-width:0; }
+  .page-heading { margin-bottom:0; }
+  .tabs { gap:18px; }
+  .tabs button { padding:10px 0; font-size:12px; }
+  .card-head { padding:11px 14px; }
+  .card-body { padding:12px 14px; }
+  .setting-row { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:48px; border-bottom:1px solid var(--border); }
   .setting-row:last-child { border:0; } .setting-row .select-input { width:160px; } .setting-row .wide-select { width:200px; }
-  .setting-row.path { align-items:end; padding-bottom:12px; } .grow { flex:1; min-width:0; }
+  .setting-row.path { align-items:end; padding-bottom:10px; } .grow { flex:1; min-width:0; }
   .label { font-size:12px; color:var(--text-2); } .block { display:block; margin-top:3px; } .small { font-size:12px; margin:12px 0 0; }
-  .kernel-details { display:flex; flex-wrap:wrap; gap:20px; padding:12px 0; color:var(--text-2); }
-  .stack { display:grid; gap:14px; } .plain { border:0; margin:0; padding:0; min-width:0; } .short { min-height:120px; }
+  .kernel-details { display:flex; flex-wrap:wrap; gap:18px; padding:10px 0; color:var(--text-2); }
+  .stack { display:grid; gap:12px; } .plain { border:0; margin:0; padding:0; min-width:0; } .short { min-height:110px; }
   .accent { color:var(--accent); }
   details.card > summary { cursor:pointer; list-style-position:inside; } details.card > summary h2 { display:inline; } details.card:not([open]) > summary { border-bottom:0; }
-  .preview { overflow:auto; max-height:400px; padding:16px; margin:0; background:var(--surface); border-radius:8px; font-size:12px; }
+  .preview { overflow:auto; max-height:400px; padding:14px; margin:0; background:var(--surface); border-radius:var(--radius); font-size:11.5px; }
   @media(max-width:760px) { .setting-row { flex-wrap:wrap; padding:12px 0; } }
 </style>

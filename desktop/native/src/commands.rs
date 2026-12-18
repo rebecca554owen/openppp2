@@ -113,6 +113,9 @@ pub fn execute(s: &ClientService, r: Request) -> Result<Response, String> {
             }
         }
         "psk" => {
+            #[cfg(windows)]
+            return Err("Windows transport-auth PSK files are not supported by this candidate; existing authentication settings were not changed.".into());
+            #[cfg(not(windows))]
             if r.editor == "node" {
                 if let Some(path) = FileDialog::new().add_filter("PSK", &["hex"]).pick_file() {
                     let mut v = parse(&r.draft)?;

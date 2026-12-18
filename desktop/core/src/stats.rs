@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -12,9 +13,56 @@ pub enum StatsError {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+struct ConnectionRecord {
+    id: u64,
+    #[serde(default)]
+    protocol: String,
+    #[serde(default)]
+    target: String,
+    #[serde(default)]
+    policy: String,
+    #[serde(default)]
+    proxy_type: String,
+    #[serde(default)]
+    local_port: u16,
+    #[serde(default)]
+    rx_bytes: u64,
+    #[serde(default)]
+    tx_bytes: u64,
+    #[serde(default)]
+    started_ms: u64,
+    #[serde(default)]
+    connect_ms: u32,
+    #[serde(default)]
+    closed: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionView {
+    pub id: String,
+    pub process: String,
+    pub target: String,
+    pub protocol: String,
+    pub policy: String,
+    pub proxy_type: String,
+    pub rtt_ms: Option<u32>,
+    pub down_bps: f64,
+    pub up_bps: f64,
+    pub total_bytes: u64,
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+    pub started_at: u64,
+    pub status: String,
+}
+
+
+#[derive(Clone, Debug, Deserialize)]
 struct StatsRecord {
     #[serde(default)]
     connections: Vec<Flow>,
+    #[serde(default)]
+    tauri_connections: Option<Vec<ConnectionRecord>>,
     #[serde(rename = "type")]
     record_type: String,
     version: u32,
@@ -261,6 +309,8 @@ pub struct RuntimeError {
 pub struct StatsView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub connections: Vec<Flow>,
+    pub has_flow_telemetry: bool,
+    pub tauri_connections: Vec<ConnectionView>,
     pub sampled_at: u64,
     pub rx_rate_mbps: f64,
     pub tx_rate_mbps: f64,
@@ -299,6 +349,8 @@ pub struct StatsView {
 pub struct StatsSampler {
     previous: Option<StatsRecord>,
     current: Option<StatsView>,
+    previous_connections: HashMap<u64, (u64, u64, u64)>,
+    process_cache: HashMap<u64, String>,
 }
 
 impl StatsSampler {
@@ -348,12 +400,108 @@ impl StatsSampler {
                 }
             }
         }
+        let sampled_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let has_flow_telemetry = record.tauri_connections.is_some();
+        let tauri_connections = if let Some(raw_connections) = &record.tauri_connections {
+            let need_lookup = raw_connections
+                .iter()
+                .any(|item| !item.closed && item.local_port > 0 && !self.process_cache.contains_key(&item.id));
+            let port_processes = if need_lookup {
+                crate::windows::lookup_tcp_processes()
+            } else {
+                HashMap::new()
+            };
+            let mut next_prev = HashMap::with_capacity(raw_connections.len());
+            let mut next_cache = HashMap::with_capacity(raw_connections.len());
+            let mut views = Vec::with_capacity(raw_connections.len());
+            for item in raw_connections.iter().take(128) {
+                let process = self
+                    .process_cache
+                    .get(&item.id)
+                    .cloned()
+                    .or_else(|| {
+                        if item.local_port > 0 {
+                            port_processes.get(&item.local_port).cloned()
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_else(|| {
+                        if !item.proxy_type.is_empty() {
+                            format!("{}-client", item.proxy_type)
+                        } else {
+                            "unknown".to_owned()
+                        }
+                    });
+                if !process.ends_with("-client") && process != "unknown" {
+                    next_cache.insert(item.id, process.clone());
+                }
+                let (down_bps, up_bps) = if item.closed {
+                    (0.0, 0.0)
+                } else {
+                    self.previous_connections
+                        .get(&item.id)
+                        .and_then(|&(prev_ms, prev_rx, prev_tx)| {
+                            let elapsed = record.monotonic_ms.checked_sub(prev_ms)?;
+                            if elapsed == 0 {
+                                return None;
+                            }
+                            let drx = item.rx_bytes.saturating_sub(prev_rx);
+                            let dtx = item.tx_bytes.saturating_sub(prev_tx);
+                            Some((
+                                drx as f64 * 1000.0 / elapsed as f64,
+                                dtx as f64 * 1000.0 / elapsed as f64,
+                            ))
+                        })
+                        .unwrap_or((0.0, 0.0))
+                };
+                next_prev.insert(item.id, (record.monotonic_ms, item.rx_bytes, item.tx_bytes));
+                let age_ms = record.monotonic_ms.saturating_sub(item.started_ms);
+                views.push(ConnectionView {
+                    id: format!("flow-{}", item.id),
+                    process,
+                    target: item.target.clone(),
+                    protocol: if item.protocol.is_empty() {
+                        "TCP".to_owned()
+                    } else {
+                        item.protocol.clone()
+                    },
+                    policy: if item.policy.is_empty() {
+                        "Proxy".to_owned()
+                    } else {
+                        item.policy.clone()
+                    },
+                    proxy_type: item.proxy_type.clone(),
+                    rtt_ms: (item.connect_ms > 0).then_some(item.connect_ms),
+                    down_bps,
+                    up_bps,
+                    total_bytes: item.rx_bytes.saturating_add(item.tx_bytes),
+                    rx_bytes: item.rx_bytes,
+                    tx_bytes: item.tx_bytes,
+                    started_at: sampled_at.saturating_sub(age_ms),
+                    status: if item.closed {
+                        "closed".to_owned()
+                    } else {
+                        "active".to_owned()
+                    },
+                });
+            }
+            self.previous_connections = next_prev;
+            self.process_cache = next_cache;
+            views
+        } else {
+            self.previous_connections.clear();
+            self.process_cache.clear();
+            Vec::new()
+        };
         let view = StatsView {
             connections: record.connections.clone(),
-            sampled_at: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64,
+            sampled_at,
+            has_flow_telemetry,
+            tauri_connections,
             rx_rate_mbps,
             tx_rate_mbps,
             rx_bytes: record.rx_bytes,
@@ -462,6 +610,27 @@ mod tests {
             32000
         );
         assert_eq!(ipc["multipath"]["reorderEvents"], 12);
+    }
+
+    #[test]
+    fn native_and_tauri_flows_have_independent_wire_keys() {
+        let mut sampler = StatsSampler::default();
+        let mut row = sample();
+        assert!(!sampler.consume_line(&row.to_string()).unwrap().has_flow_telemetry);
+        row["connections"] = json!([{"id":7,"client_port":0,"listener_port":0,
+            "host":"native.example","port":443,"route":"direct","connect_ms":9,"closed":false}]);
+        row["tauri_connections"] = json!([{"id":7,"target":"tauri.example:443",
+            "policy":"Proxy","rx_bytes":10,"tx_bytes":8,"started_ms":1000}]);
+        let first = sampler.consume_line(&row.to_string()).unwrap();
+        assert!(first.has_flow_telemetry);
+        assert_eq!(first.connections[0].host, "native.example");
+        assert!(first.connections[0].rx_bytes.is_none());
+        let ipc = serde_json::to_value(first).unwrap();
+        assert_eq!(ipc["tauriConnections"][0]["target"], "tauri.example:443");
+        row["tauri_connections"] = json!([]);
+        let empty = sampler.consume_line(&row.to_string()).unwrap();
+        assert!(empty.has_flow_telemetry && empty.tauri_connections.is_empty());
+        assert_eq!(empty.connections.len(), 1);
     }
 
     #[test]
