@@ -178,6 +178,43 @@ BOOST_AUTO_TEST_CASE(discovery_headroom_escapes_the_paced_capacity_plateau) {
     BOOST_TEST(policy.AppliedRate() == settled.rate_bytes_per_second);
 }
 
+BOOST_AUTO_TEST_CASE(binding_wire_ratio_prevents_premature_discovery_completion) {
+    Policy policy;
+    constexpr std::uint64_t payload = 10 * Megabyte;
+    constexpr std::uint64_t numerator = 9;
+    constexpr std::uint64_t denominator = 8;
+    constexpr std::uint64_t first_applied_ms = 1 + Policy::DefaultMaturityMs;
+    constexpr std::uint64_t widened_ms = first_applied_ms + Policy::DefaultMaturityMs;
+    BOOST_TEST(IsAction(policy.Observe(FreshWire(payload, 1, numerator, denominator)),
+        Action::None));
+    const auto probe = policy.Observe(FreshWire(payload, first_applied_ms, numerator, denominator));
+    BOOST_REQUIRE(IsAction(probe, Action::Apply));
+    BOOST_TEST(probe.rate_bytes_per_second == 12500000u);
+    policy.CommitApplied(probe.rate_bytes_per_second);
+
+    // The fresh, BDP-filling plateau reaches exactly the binding threshold
+    // (90% of the applied cap) when expressed in wire bytes.
+    BOOST_TEST(Policy::DeriveRate(payload, numerator, denominator) == 11250000u);
+    const auto widened = policy.Observe(FreshWire(payload, widened_ms, numerator, denominator));
+    BOOST_REQUIRE(IsAction(widened, Action::Apply));
+    BOOST_TEST(widened.rate_bytes_per_second == 20000000u);
+    policy.CommitApplied(widened.rate_bytes_per_second);
+
+    // The new, non-binding cap needs a full window and a later sample.
+    auto old_sample = FreshWire(payload, widened_ms + Policy::DefaultMaturityMs,
+        numerator, denominator);
+    old_sample.capacity_updated_ms = widened_ms;
+    BOOST_TEST(IsAction(policy.Observe(old_sample), Action::None));
+    const auto settled = policy.Observe(FreshWire(payload, old_sample.now_ms + 1,
+        numerator, denominator));
+    BOOST_REQUIRE(IsAction(settled, Action::Apply));
+    BOOST_TEST(settled.rate_bytes_per_second ==
+        Policy::DeriveMatureRate(payload, numerator, denominator));
+    policy.CommitApplied(settled.rate_bytes_per_second);
+    BOOST_TEST(IsAction(policy.Observe(FreshWire(payload, old_sample.now_ms + 2,
+        numerator, denominator)), Action::None));
+}
+
 BOOST_AUTO_TEST_CASE(starved_carrier_sample_cannot_end_discovery) {
     Policy policy;
     constexpr std::uint64_t ramp = 10 * Megabyte;
