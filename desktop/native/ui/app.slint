@@ -1,0 +1,287 @@
+export { TrafficBar } from "pages/traffic.slint";
+import { LegacyFields } from "pages/legacy.slint";
+export { MultipathFields } from "pages/multipath.slint";
+export { PathFields } from "pages/multipath.slint";
+import { Traffic, TrafficView } from "pages/traffic.slint";
+import { TunnelSidebar, TunnelField } from "components/tunnel_sidebar.slint";
+import { Titlebar } from "components/titlebar.slint";
+import { Settings, PreferencesView, OptionsEditor, OptionFields } from "pages/settings.slint";
+import { Routing, RuleRow, RoutingOptions } from "pages/routing.slint";
+import { ConnectionTable, ConnectionRow } from "components/conn_table.slint";
+import { NodeEditor, NodeOptions } from "pages/nodes.slint";
+import { LineEdit, TextEdit, ListView, ScrollView, Palette } from "std-widgets.slint";
+import { Theme, Label, Action } from "tokens.slint";
+import { Metric, MetricCard } from "components/sparkline_card.slint";
+
+export component AppWindow inherits Window {
+    title: "OpenPPP2 Client";
+    no-frame: true;
+    in-out property <string> kernel-version;
+    private property <[string]> sections: root.english ? ["Monitor","Nodes","Routing","Traffic","Logs","Settings"] : ["连接监控","节点配置","路由分流","流量统计","核心日志","设置"];
+    in property <bool> connected;
+    in property <bool> zoomed;
+    icon: @image-url("../../client/src-tauri/icons/icon.png");
+    background: Theme.light ? #e9f1fb : @linear-gradient(119deg, #323342 0%, #19202b 32%, #15171e 67%, #222b30 100%);
+    default-font-family: "Microsoft YaHei UI";
+    default-font-size: 13px;
+    min-width: 1180px;
+    min-height: 640px;
+    preferred-width: 1400px;
+    preferred-height: 780px;
+    in-out property <string> appearance;
+    private property <bool> use-light: appearance == "light" || (appearance == "system" && Palette.color-scheme == ColorScheme.light);
+    changed use-light => { Theme.light = root.use-light; }
+    init => { Theme.light = root.use-light; }
+    in-out property <bool> english;
+    in property <PreferencesView> prefs;
+    in property <[ConnectionRow]> flow-rows;
+    in property <bool> has-flows;
+    in-out property <string> flow-filter;
+    in-out property <string> flow-id;
+    in-out property <int> flow-index: -1;
+    in-out property <int> flow-sort: 2;
+    in-out property <bool> flow-reverse: false;
+    changed flow-sort => { root.refresh(); }
+    changed flow-filter => { root.refresh(); }
+    changed flow-reverse => { root.refresh(); }
+    in property <[RuleRow]> rule-rows;
+    in-out property <int> rule-line: -1;
+    in-out property <string> rule-action: "direct";
+    in-out property <string> rule-body;
+    in-out property <bool> raw-policy;
+    in-out property <string> policy-output;
+    in-out property <string> policy-draft;
+    in-out property <[string]> dns-names;
+    in-out property <string> dns-name;
+    in-out property <string> dns-mode;
+    in-out property <string> dns-via;
+    in-out property <string> dns-servers;
+    in-out property <string> edit-kind;
+    in-out property <NodeOptions> node-options;
+    in-out property <RoutingOptions> routing-options;
+    in-out property <OptionFields> option-fields;
+    in-out property <LegacyFields> legacy-fields;
+    in property <bool> policy-enabled;
+    in-out property <bool> option-raw;
+    in-out property <string> edit-name;
+    in-out property <string> edit-address;
+    in-out property <string> edit-subtitle;
+    in-out property <bool> source-enabled;
+    in-out property <bool> advanced;
+    in-out property <int> page;
+    in-out property <[Metric]> metrics;
+    in-out property <[string]> rows;
+    in property <[TunnelField]> sidebar;
+    callback copy-field(string);
+    in property <TrafficView> traffic-view;
+    in-out property <string> status;
+    in-out property <string> footer;
+    in-out property <string> notice;
+    in-out property <string> primary;
+    in-out property <string> query;
+    in-out property <string> draft;
+    in-out property <string> target;
+    in-out property <string> filter;
+    in-out property <int> node-filter;
+    changed node-filter => { root.refresh(); }
+    in-out property <string> selected;
+    in-out property <image> traffic;
+    in-out property <bool> paused;
+    in-out property <int> interval: 1;
+    callback command(string);
+    callback select(int);
+    callback refresh();
+    in-out property <string> settings-draft;
+    in-out property <string> settings-kind;
+    changed page => { root.query = ""; root.filter = ""; root.refresh(); }
+    changed query => { root.refresh(); }
+    changed filter => { root.refresh(); }
+
+    forward-focus: shortcuts;
+    shortcuts := FocusScope {
+        width: root.width;
+        height: root.height;
+        key-pressed(event) => {
+            if root.page == 0 && root.has-flows && !bar.searching {
+                if event.text == Key.UpArrow { root.command("flow-up"); return accept; }
+                if event.text == Key.DownArrow { root.command("flow-down"); return accept; }
+                if event.modifiers.control && event.text == "c" { root.command("copy-flow"); return accept; }
+            }
+            if event.modifiers.control && event.text == "f" { bar.focus-search(); return accept; }
+            if event.modifiers.control && event.text == "k" { root.page = 1; return accept; }
+            if event.modifiers.control && event.text == "d" { root.command("toggle"); return accept; }
+            if event.text == Key.Escape { root.query = ""; return accept; }
+            return reject;
+        }
+    HorizontalLayout {
+        Rectangle {
+            width: 184px; background: Theme.light ? #ffffff80 : @linear-gradient(167deg,#cdd9ff14,#14182458 65%,#9e86be13);
+            Rectangle { x: parent.width - 1px; width: 1px; background: Theme.line; }
+            VerticalLayout {
+                padding: 14px; spacing: 6px;
+                HorizontalLayout {
+                    height: 24px; padding-left: 6px; spacing: 8px; alignment: start;
+                    for key[i] in ["close","minimize","maximize"]: Rectangle {
+                        width: 13px;
+                        Rectangle { y: 5px; height: 13px; border-radius: 7px; background: [#ff605c,#ffbd44,#28c840][i];
+                            if light-hit.has-hover: Image { width: 9px; height: 9px; x: 2px; y: 2px; source: [@image-url("icons/x.svg"),@image-url("icons/minus.svg"),@image-url("icons/plus.svg")][i]; colorize: #00000099; }
+                        }
+                        light-hit := TouchArea { mouse-cursor: pointer; clicked => { root.command(key); } }
+                    }
+                }
+                Rectangle { height: 9px; }
+                HorizontalLayout {
+                    height: 32px; spacing: 8px; padding-left: 5px;
+                    Image { width: 28px; source: root.icon; colorize: Theme.accent; image-fit: contain; }
+                    Label { text: "OpenPPP2"; font-weight: 700; font-size: 18px; }
+                }
+                Rectangle {
+                    height: 26px;
+                    Rectangle {
+                        x: 6px; width: 108px; border-radius: 13px; background: root.connected ? #33d99a1a : Theme.line;
+                        Rectangle { x: 11px; y: 9px; width: 8px; height: 8px; border-radius: 4px; background: root.connected ? #41dea2 : Theme.muted; }
+                        Label { x: 26px; width: 78px; text: root.status; font-size: 12px; color: root.connected ? (Theme.light ? #007155 : #68edbc) : Theme.muted; }
+                    }
+                }
+                Rectangle { height: 18px; }
+                for title[i] in root.sections: Rectangle {
+                    height: 39px; border-radius: 10px;
+                    background: root.page == i ? #4188ff3d : nav-hit.has-hover ? Theme.hover : transparent;
+                    border-color: root.page == i ? Theme.line : transparent; border-width: 1px;
+                    Image { x: 13px; y: 11px; width: 17px; height: 17px; source: [@image-url("icons/activity.svg"),@image-url("icons/server.svg"),@image-url("icons/route.svg"),@image-url("icons/chart-no-axes-combined.svg"),@image-url("icons/scroll-text.svg"),@image-url("icons/settings.svg")][i]; colorize: root.page == i ? Theme.accent : Theme.muted; }
+                    Label { x: 42px; width: parent.width - 50px; text: title; font-weight: root.page == i ? 600 : 400; color: root.page == i ? Theme.ink : Theme.muted; }
+                    nav-hit := TouchArea { mouse-cursor: pointer; clicked => { root.page = i; } }
+                }
+                Rectangle {}
+                Rectangle { height: 1px; background: Theme.line; }
+                Label { height: 20px; text: "OpenPPP2 v0.1.0"; color: Theme.muted; font-size: 11px; }
+                Label { height: 16px; text: (root.english ? "Kernel " : "内核 ") + root.kernel-version; color: Theme.muted; font-size: 11px; }
+            }
+        }
+        VerticalLayout {
+            padding-left: 16px; padding-right: 16px; padding-bottom: 10px;
+            bar := Titlebar {
+                heading: root.sections[root.page];
+                subtitle: root.english ? ["Connections and processes","Nodes and subscriptions","Rules and DNS","Session overview","Kernel events","Client preferences"][root.page] : ["搜索连接、节点、进程规则","订阅来源与手动节点","分流规则与 DNS","会话与多路径","内核事件与诊断","客户端偏好与网络"][root.page];
+                logo: root.icon; status: root.status; primary: root.primary; english: root.english;
+                maximized: root.zoomed; connected: root.connected; query <=> root.query;
+                paused <=> root.paused; interval <=> root.interval;
+                command(key) => {root.command(key);}
+            }
+        VerticalLayout {
+            padding-bottom: 10px; spacing: 12px;
+            if root.page == 0: HorizontalLayout {
+                spacing: 10px; height: 90px;
+                for metric[i] in root.metrics: MetricCard { data: metric; index: i; }
+            }
+
+            if root.page == 1 || root.page == 2 || root.page == 4: HorizontalLayout {
+                height: 32px; alignment: start; spacing: 3px;
+                if root.page == 1: HorizontalLayout {
+                    spacing: 6px;
+                    for item[i] in root.english ? ["New node","Subscription","Import","Refresh","Favorite","Ping","Latency"] : ["新建节点","添加订阅","导入","刷新订阅","收藏","测速","按延迟"]: Action {
+                        icon: [@image-url("icons/plus.svg"),@image-url("icons/server.svg"),@image-url("icons/upload.svg"),@image-url("icons/refresh-cw.svg"),@image-url("icons/star.svg"),@image-url("icons/gauge.svg"),@image-url("icons/activity.svg")][i]; primary: i == 0;
+                        label: item; trigger => { root.command(["new","source","import","sync","star","ping","sort"][i]); }
+                    }
+                }
+                if root.page == 2: HorizontalLayout {
+                    for item[i] in root.english ? ["Load","Toggle","Check","Save","Migrate","Status","Update","Reset Fake IP"] : ["加载","启用 / 停用","检查","保存","迁移","状态","更新","重置 Fake IP"]: Action {
+                        label: item; trigger => { root.command(["load","enable","check","policy","migrate","report","update","reset"][i]); }
+                    }
+                    LineEdit { text <=> root.target; placeholder-text: "example.org"; min-width: 150px; }
+                    Action { label: root.english ? "Explain" : "测试"; trigger => { root.command("explain"); } }
+                }
+                if root.page == 4: HorizontalLayout {
+                    for level in ["","Info","Success","Error"]: Action { label: level == "" ? (root.english ? "All" : "全部") : level; selected: root.filter == level; trigger => { root.filter = level; } }
+                    for item[i] in root.english ? ["Clear","Copy","Export"] : ["清空","复制","导出"]: Action { icon: [@image-url("icons/trash-2.svg"),@image-url("icons/copy.svg"),@image-url("icons/download.svg")][i]; label: item; trigger => { root.command(["clear","copy","export"][i]); } }
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                if root.page == 5: Settings { kind: root.settings-kind; prefs: root.prefs; command(action) => { root.command(action); } }
+                if root.page == 0 && root.has-flows: ConnectionTable {
+                    items: root.flow-rows; english: root.english; filter <=> root.flow-filter;
+                    current <=> root.flow-id; sort-column <=> root.flow-sort; reverse <=> root.flow-reverse;
+                    current-index <=> root.flow-index;
+                    selected => { shortcuts.focus(); }
+                    command(action) => { root.command(action); }
+                }
+                if root.page == 3: Traffic { data: root.traffic-view; chart: root.traffic; english: root.english; }
+                if root.page != 3 && root.page != 5 && !(root.page == 0 && root.has-flows): Rectangle {
+                    background: Theme.surface; border-radius: 6px;
+                    VerticalLayout {
+                        padding: 8px;
+                        Label { height: 30px; color: Theme.muted; text: root.english ? ["Tunnel links","Nodes and sources","Routing presets","Multipath","Session logs","Preferences"][root.page] : ["隧道链路","节点 / 订阅来源","分流策略","多路径","会话日志","偏好设置"][root.page]; }
+                        if root.page == 1: HorizontalLayout {
+                            height: 30px; spacing: 4px; alignment: start;
+                            for item[i] in root.english ? ["All","Manual","Subscribed","Sources"] : ["全部","手动","订阅节点","订阅管理"]: Action {
+                                label: item; selected: root.node-filter == i;
+                                trigger => { root.node-filter = i; }
+                            }
+                        }
+                        if root.page == 0: ScrollView {
+                            viewport-height: root.rows.length * 30px;
+                            viewport-width: self.visible-width;
+                            for text-row[i] in root.rows: Rectangle {
+                                y: i * 30px; height: 30px; width: parent.visible-width;
+                                background: link-hit.has-hover || root.selected == text-row ? Theme.hover : transparent;
+                                Label { x: 8px; width: parent.width - 16px; text: text-row; }
+                                link-hit := TouchArea { clicked => { root.select(i); } double-clicked => { root.command("copy"); } }
+                            }
+                        }
+                        if root.page != 0: ListView {
+                            for row[i] in root.rows: Rectangle {
+                                height: 30px; background: hit.has-hover || root.selected == row ? Theme.hover : transparent;
+                                Label { x: 8px; width: parent.width - 16px; font-family: root.page == 4 ? "Consolas" : "Microsoft YaHei UI"; text: row; color: root.selected == row ? Theme.accent : Theme.ink; }
+                                hit := TouchArea { clicked => { root.select(i); } double-clicked => { root.command("copy"); } }
+                                Rectangle { height: 1px; y: parent.height - 1px; background: Theme.line; }
+                            }
+                        }
+                    }
+                    if root.rows.length == 0: Label { text: root.page == 4 ? (root.english ? "No matching kernel events" : "暂无匹配的内核事件") : (root.english ? "No data" : "暂无数据"); color: Theme.muted; horizontal-alignment: center; }
+                }
+                if root.page == 0: TunnelSidebar {
+                    fields: root.sidebar; english: root.english;
+                    command(key) => { root.command(key); }
+                    nodes => { root.page = 1; }
+                    copy(value) => { root.copy-field(value); }
+                }
+                if root.page == 1: NodeEditor {
+                    command(key) => { root.command(key); }
+                    options <=> root.node-options;
+                    english: root.english; kind: root.edit-kind;
+                    draft <=> root.draft; name <=> root.edit-name; address <=> root.edit-address;
+                    subtitle <=> root.edit-subtitle; source-enabled <=> root.source-enabled;
+                    advanced <=> root.advanced; change-mode => { root.command("edit-mode"); }
+                }
+                if root.page == 2: Routing {
+                    options <=> root.routing-options; proxy: root.prefs.proxy; connected: root.connected; query: root.query;
+                    rows: root.rule-rows; english: root.english; draft <=> root.policy-draft;
+                    body <=> root.rule-body; action <=> root.rule-action; line <=> root.rule-line;
+                    raw <=> root.raw-policy; output: root.policy-output;
+                    names: root.dns-names; resolver <=> root.dns-name;
+                    mode <=> root.dns-mode; via <=> root.dns-via; servers <=> root.dns-servers;
+                    command(key) => { root.command(key); }
+                }
+                if root.page == 5: OptionsEditor {
+                    prefs: root.prefs;
+                    legacy <=> root.legacy-fields;
+                    policy-enabled: root.policy-enabled;
+                    fields <=> root.option-fields; raw <=> root.option-raw; english: root.english;
+                    kind: root.settings-kind; draft <=> root.settings-draft; command(k) => { root.command(k); }
+                }
+            }
+        }
+        Rectangle {
+            height: 32px; border-radius: 16px; background: Theme.surface;
+            border-width: 1px; border-color: Theme.line;
+            HorizontalLayout {
+                padding-left: 16px; padding-right: 16px; spacing: 12px;
+                Label { text: root.footer; color: Theme.muted; font-size: 12px; horizontal-alignment: center; horizontal-stretch: 3; }
+                if root.notice != "": Label { text: root.notice; horizontal-stretch: 2; color: Theme.accent; }
+            }
+        }
+        }
+    }
+    }
+}

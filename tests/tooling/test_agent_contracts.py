@@ -22,7 +22,7 @@ class AgentContractsTests(unittest.TestCase):
         )
 
     def test_desktop_default_appsettings_matches_ppp_and_guardian_keys(self) -> None:
-        default_path = ROOT / "desktop/client/src-tauri/src/default-appsettings.json"
+        default_path = ROOT / "desktop/core/src/default-appsettings.json"
         appsettings_path = ROOT / "appsettings.json"
         validator_path = ROOT / "go/guardian/profile/validator.go"
         app_config_h = ROOT / "ppp/configurations/AppConfiguration.h"

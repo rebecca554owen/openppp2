@@ -21,7 +21,7 @@ try {
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9223'
     $env:PLAYWRIGHT_MODULE = Join-Path $repo 'build/gui-tools/node_modules/playwright/index.mjs'
     Add-Type -TypeDefinition 'public static class GuiSmokeWindow { [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr window, int command); }'
-    $gui = Start-Process -FilePath (Join-Path $repo 'desktop/client/src-tauri/target/debug/openppp2-client-app.exe') -WorkingDirectory $repo -WindowStyle Hidden -PassThru
+    $gui = Start-Process -FilePath (Join-Path $repo 'desktop/target/debug/openppp2-client-app.exe') -WorkingDirectory $repo -WindowStyle Hidden -PassThru
     for ($attempt = 0; $attempt -lt 50; $attempt++) {
         $gui.Refresh()
         if ($gui.HasExited) { throw 'Native QA client exited during startup' }

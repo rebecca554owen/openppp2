@@ -16,7 +16,7 @@ pub struct ProbeEndpoint {
 
 #[derive(Debug, Error)]
 pub enum ProbeError {
-    #[error("节点地址必须使用 ppp://")]
+    #[error("节点地址必须使用 ppp、ws、wss 或 tcp 协议")]
     InvalidScheme,
     #[error("节点地址缺少主机或端口")]
     MissingEndpoint,
@@ -27,20 +27,20 @@ pub enum ProbeError {
 }
 
 pub fn parse_probe_endpoint(server: &str) -> Result<ProbeEndpoint, ProbeError> {
-    if !server.starts_with("ppp://") {
+    let parsed = if let Some(body) = server.strip_prefix("ppp://") {
+        let body = body.strip_prefix("ws/").or_else(|| body.strip_prefix("wss/")).unwrap_or(body);
+        Url::parse(&format!("ppp://{body}"))?
+    } else {
+        Url::parse(server)?
+    };
+    if !matches!(parsed.scheme(), "ppp" | "ws" | "wss" | "tcp") {
         return Err(ProbeError::InvalidScheme);
     }
-    let body = server.strip_prefix("ppp://").unwrap_or_default();
-    let body = body
-        .strip_prefix("ws/")
-        .or_else(|| body.strip_prefix("wss/"))
-        .unwrap_or(body);
-    let parsed = Url::parse(&format!("ppp://{body}"))?;
     let host = parsed
         .host_str()
         .filter(|host| !host.is_empty())
         .ok_or(ProbeError::MissingEndpoint)?;
-    let port = parsed.port().ok_or(ProbeError::MissingEndpoint)?;
+    let port = parsed.port_or_known_default().filter(|port| *port != 0).ok_or(ProbeError::MissingEndpoint)?;
     Ok(ProbeEndpoint {
         host: host
             .strip_prefix('[')
@@ -49,6 +49,15 @@ pub fn parse_probe_endpoint(server: &str) -> Result<ProbeEndpoint, ProbeError> {
             .to_owned(),
         port,
     })
+}
+
+#[test]
+fn native_and_legacy_endpoints() {
+    for (uri,port) in [("wss://example.org/path",443),("ws://example.org/path",80),
+        ("tcp://[::1]:9000",9000),("ppp://ws/example.org:9000/",9000)] {
+        assert_eq!(parse_probe_endpoint(uri).unwrap().port,port);
+    }
+    assert!(parse_probe_endpoint("http://example.org").is_err());
 }
 
 pub fn probe_endpoint(endpoint: &ProbeEndpoint, timeout: Duration) -> Option<u32> {

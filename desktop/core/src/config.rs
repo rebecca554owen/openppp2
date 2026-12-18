@@ -67,6 +67,8 @@ pub fn build_node_config_with_base(
         .get_mut("client")
         .and_then(Value::as_object_mut)
         .unwrap();
+    // Multipath endpoints are node-specific and must never leak across profiles.
+    client.remove("multipath");
     if let Some(overrides) = node.client.as_ref().and_then(Value::as_object) {
         merge_object(client, overrides);
     }
@@ -89,6 +91,21 @@ pub fn build_node_config_with_base(
 
 pub fn default_config_string() -> &'static str {
     DEFAULT_CONFIG
+}
+
+#[test]
+fn compact_node_only_uses_its_own_multipath() {
+    let mut node: SubscriptionNode = serde_json::from_value(serde_json::json!({
+        "id":"a", "name":"A", "server":"tcp://example.org:443", "key":{}
+    }))
+    .unwrap();
+    let base = r#"{"client":{"multipath":{"enabled":true},"bandwidth":5}}"#;
+    let built = build_node_config_with_base(&node, Some(base)).unwrap();
+    assert!(built.pointer("/client/multipath").is_none());
+    assert_eq!(built["client"]["bandwidth"], 5);
+    node.client = Some(serde_json::json!({"multipath":{"enabled":false}}));
+    let built = build_node_config_with_base(&node, Some(base)).unwrap();
+    assert_eq!(built["client"]["multipath"]["enabled"], false);
 }
 
 fn merge_object(target: &mut Map<String, Value>, source: &Map<String, Value>) {
@@ -114,9 +131,15 @@ pub fn apply_network_overrides(config: &mut Value, overrides: &Value) -> Result<
     }
     fn merge(target: &mut Value, source: &Value) {
         if let Some(fields) = source.as_object() {
-            if !target.is_object() { *target = Value::Object(Map::new()); }
-            for (key, value) in fields { merge(&mut target[key], value); }
-        } else { *target = source.clone(); }
+            if !target.is_object() {
+                *target = Value::Object(Map::new());
+            }
+            for (key, value) in fields {
+                merge(&mut target[key], value);
+            }
+        } else {
+            *target = source.clone();
+        }
     }
     if uses_policy_v2(config) {
         // Routing and DNS overrides are policy v1; a v2 node owns them in

@@ -183,11 +183,11 @@ fn validate_node(id: &str, node: &RawNode) -> Result<(), SubscriptionError> {
     let parsed = Url::parse(server).ok();
     if parsed
         .as_ref()
-        .is_none_or(|url| url.scheme() != "ppp" || url.host_str().is_none())
+        .is_none_or(|url| !matches!(url.scheme(), "ppp" | "tcp" | "ws" | "wss") || url.host_str().is_none())
     {
         return Err(SubscriptionError::InvalidNode(
             id.into(),
-            "server 必须是有效的 ppp:// URI".into(),
+            "server 必须是有效的 ppp、tcp、ws 或 wss URI".into(),
         ));
     }
     if node

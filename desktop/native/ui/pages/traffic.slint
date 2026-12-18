@@ -1,0 +1,164 @@
+import { Theme, Label } from "../tokens.slint";
+import { ListView } from "std-widgets.slint";
+
+export struct TrafficBar {
+    name: string,
+    amount: string,
+    fraction: float,
+    tint: color,
+}
+
+export struct TrafficView {
+    totals: [string],
+    processes: [TrafficBar],
+    routes: [TrafficBar],
+    coverage: string,
+    paths: [string],
+}
+
+component Ranking inherits Rectangle {
+    in property <string> caption;
+    in property <string> subtitle;
+    in property <string> empty;
+    in property <[TrafficBar]> items;
+    min-width: 205px;
+    VerticalLayout {
+        padding: 12px; spacing: 3px;
+        Label { text: root.caption; height: 20px; font-weight: 600; }
+        Label { text: root.subtitle; height: 18px; font-size: 12px; color: Theme.muted; }
+        if root.items.length == 0: Label { text: root.empty; color: Theme.muted; horizontal-alignment: center; }
+        if root.items.length > 0: ListView {
+            for item in root.items: Rectangle {
+                height: 38px;
+                HorizontalLayout {
+                    height: 28px;
+                    Label { text: item.name; font-size: 12px; }
+                    Label { text: item.amount; width: 95px; horizontal-alignment: right; font-family: "Consolas"; }
+                }
+                Rectangle {
+                    y: 29px; height: 4px; border-radius: 2px; background: Theme.line;
+                    Rectangle {
+                        width: parent.width * item.fraction; border-radius: 2px;
+                        background: Theme.light ? item.tint.darker(28%) : item.tint;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Traffic inherits Rectangle {
+    in property <bool> english;
+    in property <TrafficView> data;
+    in property <image> chart;
+    private property <color> down: Theme.light ? #0369a1 : #38bdf8;
+    private property <color> up: Theme.light ? #6d28d9 : #a78bfa;
+    VerticalLayout {
+        spacing: 9px;
+        HorizontalLayout {
+            height: 74px; spacing: 8px;
+            for value[i] in root.data.totals: Rectangle {
+                background: Theme.surface; border-radius: 6px; border-width: 1px; border-color: Theme.line;
+                horizontal-stretch: 1; min-width: 190px;
+                HorizontalLayout {
+                    padding: 12px; spacing: 8px;
+                    Rectangle {
+                        width: 18px;
+                        Image {
+                            y: 2px; width: 16px; height: 16px;
+                            source: mod(i, 2) == 0 ? @image-url("../icons/arrow-down.svg") : @image-url("../icons/arrow-up.svg");
+                            colorize: mod(i, 2) == 0 ? root.down : root.up;
+                        }
+                    }
+                    VerticalLayout {
+                        Label {
+                            text: root.english ? ["Download","Upload","Session received","Session sent"][i] : ["下行速率","上行速率","本次接收","本次发送"][i];
+                            color: Theme.muted; font-size: 12px;
+                        }
+                        Label {
+                            text: value; font-family: "Consolas"; font-size: 20px; font-weight: 600;
+                            color: i == 0 ? root.down : i == 1 ? root.up : Theme.ink;
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            min-height: 168px; preferred-height: 194px; max-height: 304px; vertical-stretch: 2;
+            background: Theme.surface;
+            VerticalLayout {
+                padding: 12px; spacing: 6px;
+                HorizontalLayout {
+                    height: 20px; spacing: 8px;
+                    Rectangle { width: 16px; Image { y: 2px; width: 16px; height: 16px; source: @image-url("../icons/activity.svg"); colorize: Theme.accent; } }
+                    Label { text: root.english ? "Throughput · last 60 s" : "实时吞吐量 · 最近 60 秒"; font-weight: 600; }
+                    for series[i] in root.english ? ["Download", "Upload"] : ["下行", "上行"]: HorizontalLayout {
+                        width: 96px; spacing: 6px;
+                        Rectangle { width: 14px; Rectangle { y: 9px; height: 3px; background: i == 0 ? root.down : root.up; } }
+                        Label { text: series; font-size: 12px; color: Theme.muted; }
+                    }
+                }
+                Rectangle {
+                    clip: true;
+                    for line in [0,1,2,3,4]: Rectangle {
+                        y: (parent.height - 1px) * line / 4; height: 1px; background: Theme.line;
+                    }
+                    if root.data.totals.length > 0 && root.data.totals[0] != "—": Image {
+                        width: parent.width; height: parent.height; source: root.chart; image-fit: fill;
+                    }
+                    if root.data.totals.length == 0 || root.data.totals[0] == "—": Label {
+                        horizontal-alignment: center; color: Theme.muted;
+                        text: root.english ? "Waiting for traffic samples" : "等待流量采样";
+                    }
+                }
+            }
+        }
+        Rectangle {
+          min-height: 182px; vertical-stretch: 3; background: Theme.surface;
+          HorizontalLayout {
+            Ranking {
+                horizontal-stretch: 29;
+                caption: root.english ? "Process traffic" : "进程流量排行";
+                subtitle: root.data.coverage;
+                items: root.data.processes;
+                empty: root.english ? "No byte counters" : "暂无逐流字节计数";
+            }
+            Rectangle { width: 1px; background: Theme.line; }
+            Ranking {
+                horizontal-stretch: 21;
+                caption: root.english ? "Policy share" : "策略占比";
+                subtitle: root.english ? "By retained flow count" : "按保留连接数统计";
+                items: root.data.routes;
+                empty: root.english ? "No flows" : "暂无连接";
+            }
+            Rectangle { width: 1px; background: Theme.line; }
+            Rectangle {
+                horizontal-stretch: 50;
+                background: Theme.surface; border-radius: 6px;
+                VerticalLayout {
+                    padding: 12px; spacing: 4px;
+                    HorizontalLayout {
+                        height: 22px; spacing: 8px;
+                        Rectangle { width: 16px; Image { y: 3px; width: 16px; height: 16px; source: @image-url("../icons/network.svg"); colorize: Theme.accent; } }
+                        Label { text: root.english ? "Multipath" : "多路径状态"; font-weight: 600; }
+                    }
+                    if root.data.paths.length == 0: Label {
+                        text: root.english ? "No path telemetry" : "暂无路径遥测";
+                        horizontal-alignment: center; color: Theme.muted;
+                    }
+                    if root.data.paths.length > 0: ListView {
+                        for line[i] in root.data.paths: Rectangle {
+                            height: 26px;
+                            background: mod(i, 2) == 0 ? Theme.background : transparent;
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                Label { text: line; font-size: 12px; font-family: "Consolas"; color: i == 0 ? Theme.accent : Theme.ink; }
+                            }
+                        }
+                    }
+                }
+            }
+          }
+        }
+    }
+}

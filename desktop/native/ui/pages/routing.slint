@@ -1,0 +1,240 @@
+import { LineEdit, TextEdit, ListView, ComboBox, CheckBox } from "std-widgets.slint";
+import { Label, Theme, Action } from "../tokens.slint";
+export struct RuleRow { line: int, action: string, body: string, active: bool }
+export struct RoutingOptions {
+    fallback: string, lan: bool, geosite: bool, geoip: bool, site-source: string, ip-source: string,
+    quick-dirty: bool, resolver-dirty: bool, text-dirty: bool, pool: string, filter: string,
+    network: string, port: string, tab: int, text: string,
+}
+export component Routing inherits Rectangle {
+    in-out property <RoutingOptions> options;
+    in property <bool> proxy;
+    in property <bool> connected;
+    in property <string> query;
+    changed query => { root.command("rule:filter"); }
+    in property <[RuleRow]> rows;
+    in property <bool> english;
+    in property <string> output;
+    in-out property <string> draft;
+    in-out property <string> body;
+    in-out property <string> action;
+    in-out property <int> line;
+    in-out property <bool> raw;
+    in property <[string]> names;
+    in-out property <string> resolver;
+    in-out property <string> mode;
+    in-out property <string> via;
+    in-out property <string> servers;
+    private property <bool> listing: !root.raw && root.options.tab == 0;
+    private property <color> warning: Theme.light ? #92400e : #fbbf24;
+    private property <color> reject: Theme.light ? #b91c1c : #f87171;
+    private property <color> tunnel: Theme.light ? #1d4ed8 : #60a5fa;
+    private property <bool> pending: root.options.quick-dirty || root.options.text-dirty || root.options.resolver-dirty;
+    callback command(string);
+    background: Theme.surface;
+    min-width: 660px;
+    VerticalLayout {
+        padding: 12px; spacing: 7px;
+        HorizontalLayout {
+            height: 30px;
+            if !root.raw: HorizontalLayout {
+                alignment: start;
+                for title[i] in root.english ? ["Rules","Quick routing","DNS","Text"] : ["分流规则","快捷分流","DNS","规则文本"]: Action {
+                    label: title; selected: root.options.tab == i;
+                    trigger => { root.command("rule:tab:" + i); }
+                }
+            }
+            Label {
+                text: root.pending ? (root.english ? "Unapplied edits" : "待应用到草稿") :
+                    root.connected ? (root.english ? "Reconnect after saving" : "保存并重连后生效") : "";
+                color: root.pending ? root.warning : Theme.muted; font-size: 12px;
+                horizontal-alignment: right;
+            }
+            Action { label: root.raw ? (root.english ? "Rules" : "规则") : "JSON"; trigger => { root.command("rule:mode"); } }
+        }
+        Rectangle { height: 1px; background: Theme.line; }
+        if root.raw: TextEdit { text <=> root.draft; }
+        if !root.raw && root.options.tab == 3: TextEdit {
+            text: root.options.text;
+            edited(s) => {root.options.text = s; root.options.text-dirty = true;}
+        }
+        if !root.raw && root.options.tab == 1: VerticalLayout {
+            spacing: 8px; alignment: start;
+            HorizontalLayout {
+                height: 30px;
+                Label { width: 145px; text: root.english ? "Preset" : "预设"; font-weight: 600; }
+                for preset[i] in root.english ? ["Split CN","Proxy all","Direct all"] : ["国内直连","全部代理","全部直连"]: Action {
+                    label: preset;
+                    selected: root.options.lan == (i != 2) && root.options.geosite == (i == 0) && root.options.geoip == (i == 0) && root.options.fallback == (i == 2 ? "direct" : "proxy");
+                    trigger => {
+                        root.options.lan = i != 2; root.options.geosite = i == 0; root.options.geoip = i == 0;
+                        root.options.fallback = i == 2 ? "direct" : "proxy"; root.options.quick-dirty = true;
+                    }
+                }
+            }
+            HorizontalLayout {
+                height: 30px;
+                Label { width: 145px; text: root.english ? "Unmatched traffic" : "其余流量"; font-weight: 600; }
+                for name[i] in ["direct","proxy","reject"]: Action {
+                    label: root.english ? ["Direct","Proxy","Reject"][i] : ["直连","代理","拒绝"][i];
+                    selected: root.options.fallback == name;
+                    trigger => {root.options.fallback = name; root.options.quick-dirty = true;}
+                }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            HorizontalLayout {
+                height: 32px;
+                CheckBox {
+                    width: 190px;
+                    text: root.english ? "Local network direct" : "局域网直连";
+                    checked: root.options.lan;
+                    toggled => {root.options.lan = self.checked; root.options.quick-dirty = true;}
+                }
+                Label { text: "10.0.0.0/8    172.16.0.0/12    192.168.0.0/16"; font-family: "Consolas"; color: Theme.muted; }
+            }
+            HorizontalLayout {
+                height: 32px;
+                CheckBox {
+                    width: 190px; text: root.english ? "Mainland sites direct" : "中国大陆网站直连";
+                    checked: root.options.geosite;
+                    toggled => {root.options.geosite = self.checked; root.options.quick-dirty = true;}
+                }
+                LineEdit {
+                    enabled: root.options.geosite; placeholder-text: "geosite.dat / geosite-cn.txt / https://…";
+                    text: root.options.site-source;
+                    edited(s) => {root.options.site-source = s; root.options.quick-dirty = true;}
+                }
+            }
+            HorizontalLayout {
+                height: 32px;
+                CheckBox {
+                    width: 190px; text: root.english ? "Mainland IPs direct" : "中国大陆 IP 直连";
+                    checked: root.options.geoip;
+                    toggled => {root.options.geoip = self.checked; root.options.quick-dirty = true;}
+                }
+                LineEdit {
+                    enabled: root.options.geoip; placeholder-text: "geoip.dat / geoip-cn.txt / https://…";
+                    text: root.options.ip-source;
+                    edited(s) => {root.options.ip-source = s; root.options.quick-dirty = true;}
+                }
+            }
+            HorizontalLayout {
+                height: 30px;
+                Label {
+                    font-size: 12px; color: root.warning;
+                    text: (root.options.geosite && root.options.site-source == "") || (root.options.geoip && root.options.ip-source == "") ?
+                        (root.english ? "Missing Geo source" : "未填写 Geo 规则集来源") : "";
+                }
+                Action { icon: @image-url("../icons/save.svg"); label: root.english ? "Apply to draft" : "应用到草稿"; selected: root.options.quick-dirty; trigger => { root.command("rule:flush"); } }
+            }
+        }
+        if !root.raw && root.options.tab == 2: VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                height: 30px;
+                Label { width: 130px; text: root.english ? "Resolution mode" : "解析模式"; font-weight: 600; }
+                for item[i] in root.proxy ? ["auto","real"] : ["auto","real","fake-ip"]: Action {
+                    label: root.english ? ["Auto","Real IP","Fake-IP"][i] : ["自动","真实 IP","Fake-IP"][i]; selected: root.mode == item;
+                    trigger => { root.mode = item; root.options.resolver-dirty = true; }
+                }
+            }
+            if root.proxy && root.mode == "fake-ip": Label { height: 24px; color: root.reject; text: root.english ? "Fake-IP requires TUN" : "Fake-IP 需要 TUN 模式"; }
+            if !root.proxy && root.mode != "real": HorizontalLayout {
+                height: 30px;
+                Label { width: 130px; text: root.english ? "Fake-IP pool" : "Fake-IP 地址池"; }
+                LineEdit { text: root.options.pool; edited(s) => {root.options.pool = s; root.options.resolver-dirty = true;} }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            HorizontalLayout {
+                height: 32px; spacing: 6px;
+                Label { width: 124px; text: root.english ? "Resolver" : "解析器"; font-weight: 600; }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: root.names; current-value: root.resolver; enabled: !root.options.resolver-dirty;
+                    selected(value) => { root.resolver = value; root.command("dns:select"); }
+                }
+                for item[i] in ["direct","proxy"]: Action {
+                    label: root.english ? ["Direct","Tunnel"][i] : ["直连","隧道"][i]; selected: root.via == item; trigger => { root.via = item; root.options.resolver-dirty = true; }
+                }
+            }
+            Label { height: 20px; text: root.english ? "Upstream servers · DoH / DoT / UDP" : "上游服务器 · DoH / DoT / UDP"; color: Theme.muted; }
+            TextEdit { text <=> root.servers; edited(s) => {root.options.resolver-dirty = true;} }
+            HorizontalLayout {
+                height: 30px; alignment: end;
+                Action { icon: @image-url("../icons/save.svg"); label: root.english ? "Apply to draft" : "应用到草稿"; selected: root.options.resolver-dirty; trigger => { root.command("dns:apply"); } }
+            }
+        }
+        if root.listing: HorizontalLayout {
+            height: 30px;
+            for item[i] in ["","direct","proxy","reject"]: Action {
+                label: root.english ? ["All","Direct","Proxy","Reject"][i] : ["全部","直连","代理","拒绝"][i];
+                selected: root.options.filter == item;
+                trigger => {root.options.filter = item; root.command("rule:filter");}
+            }
+            Label { text: root.rows.length + (root.english ? " rules" : " 条规则"); color: Theme.muted; font-size: 12px; }
+            Label { width: 58px; text: root.english ? "Test" : "命中测试"; font-size: 12px; color: Theme.muted; }
+            for item in ["tcp","udp"]: Action { label: item.to-uppercase(); selected: root.options.network == item; trigger => {root.options.network = item;} }
+            LineEdit { width: 85px; text: root.options.port; placeholder-text: root.english ? "Port" : "端口"; edited(s) => {root.options.port = s;} }
+        }
+        if root.listing: Rectangle {
+            height: 26px; background: Theme.background;
+            HorizontalLayout {
+                padding-left: 8px;
+                Label { width: 52px; text: "#"; font-size: 12px; color: Theme.muted; }
+                Label { width: 84px; text: root.english ? "Action" : "动作"; font-size: 12px; color: Theme.muted; }
+                Label { text: root.english ? "Pattern" : "匹配内容"; font-size: 12px; color: Theme.muted; }
+                Label { width: 80px; text: root.english ? "State" : "状态"; font-size: 12px; color: Theme.muted; }
+            }
+        }
+        if root.listing && root.rows.length == 0: Label {
+            color: Theme.muted; horizontal-alignment: center; vertical-stretch: 1;
+            text: root.draft == "" ? (root.english ? "No policy loaded" : "未加载策略") :
+                (root.english ? "No matching rules" : "暂无匹配规则");
+        }
+        if root.listing && root.rows.length > 0: ListView {
+            for row in root.rows: Rectangle {
+                height: 30px;
+                background: hit.has-hover || row.line == root.line ? Theme.hover : transparent;
+                if row.line == root.line: Rectangle { width: 2px; background: Theme.accent; }
+                HorizontalLayout {
+                    padding-left: 8px;
+                    Label { width: 52px; text: row.line + 1; font-family: "Consolas"; color: Theme.muted; }
+                    Label {
+                        width: 84px;
+                        text: root.english ? row.action : row.action == "direct" ? "直连" : row.action == "proxy" ? "代理" : "拒绝";
+                        color: !row.active ? Theme.muted : row.action == "direct" ? Theme.accent : row.action == "proxy" ? root.tunnel : root.reject;
+                    }
+                    Label { text: row.body; font-family: "Consolas"; color: row.active ? Theme.ink : Theme.muted; }
+                    Label { width: 80px; text: row.active ? (root.english ? "Enabled" : "已启用") : (root.english ? "Disabled" : "已停用"); color: row.active ? Theme.accent : Theme.muted; }
+                }
+                hit := TouchArea { mouse-cursor: pointer; clicked => { root.line = row.line; root.body = row.body; root.action = row.action; } }
+            }
+        }
+        if root.listing: Rectangle { height: 1px; background: Theme.line; }
+        if root.listing: HorizontalLayout {
+            height: 32px; spacing: 5px;
+            ComboBox {
+                width: 146px;
+                model: root.english ? ["Suffix","Exact","Subdomains","Keyword","RegExp","CIDR","Rule set"] : ["域名后缀","完整域名","子域名","关键词","正则","IPv4 网段","规则集"];
+                selected(s) => {
+                    let prefix = ["","=","*.","keyword:","regexp:","","set:"][self.current-index];
+                    root.command("prefix:" + prefix);
+                }
+            }
+            LineEdit { text <=> root.body; placeholder-text: "*.example.org"; }
+        }
+        if root.listing: HorizontalLayout {
+            height: 30px;
+            for kind[i] in ["direct","proxy","reject"]: Action {
+                label: root.english ? ["Direct","Proxy","Reject"][i] : ["直连","代理","拒绝"][i];
+                selected: root.action == kind; trigger => { root.action = kind; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Action { icon: @image-url("../icons/plus.svg"); label: root.english ? "Add" : "添加"; trigger => { root.command("rule:add"); } }
+            if root.line >= 0: Action { icon: @image-url("../icons/save.svg"); label: root.english ? "Replace" : "修改"; trigger => { root.command("rule:replace"); } }
+            if root.line >= 0: Action { label: root.english ? "On / Off" : "启停"; trigger => { root.command("rule:toggle"); } }
+            if root.line >= 0: Action { icon: @image-url("../icons/trash-2.svg"); label: root.english ? "Delete" : "删除"; trigger => { root.command("rule:remove"); } }
+        }
+        if root.output != "": TextEdit { height: 110px; text: root.output; read-only: true; }
+    }
+}

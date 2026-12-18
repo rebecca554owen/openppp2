@@ -9,6 +9,7 @@
 #include <ppp/app/client/proxys/VEthernetLocalProxyConnection.h>
 #include <ppp/app/client/proxys/LocalProxyPolicyDestination.h>
 #include <ppp/app/ProxySubnetOptions.h>
+#include <ppp/app/runtime/ProxyFlowStats.h>
 #include <ppp/diagnostics/Error.h>
 
 #include <ppp/IDisposable.h>
@@ -76,6 +77,9 @@ namespace ppp {
                  * @brief Releases active bridge channels, closes socket, and unregisters self.
                  */
                 void VEthernetLocalProxyConnection::Finalize() noexcept {
+#ifdef _WIN32
+                    if (auto flows = ppp::app::runtime::ProxyFlowStats::Instance()) flows->Close(this);
+#endif
                     for (;;) {
                         std::shared_ptr<VirtualEthernetTcpipConnection> connection = std::move(connection_);
                         std::shared_ptr<RinetdConnection> connection_rinetd = std::move(connection_rinetd_);
@@ -267,6 +271,17 @@ namespace ppp {
 
                     auto self = shared_from_this();
                     ppp::string connect_host = destinationEP->Host;
+#ifdef _WIN32
+                    auto flows = ppp::app::runtime::ProxyFlowStats::Instance();
+                    const auto started = std::chrono::steady_clock::now();
+                    std::string flow_host = flows ? std::string(connect_host.data(), connect_host.size()) : std::string();
+                    auto record = [&](const char* route) {
+                        if (flows && !disposed_.load(std::memory_order_acquire))
+                            flows->Add(this, socket->native_handle(), flow_host, destinationEP->Port, route, started);
+                    };
+#else
+                    auto record = [](const char*) {};
+#endif
                     auto policy_switcher = exchanger_->GetSwitcher();
                     // Subnet-only proxy-only clients carry nothing but virtual-subnet peers.
                     if (policy_switcher && !policy_switcher->ProxyInternet(NULLPTR)) {
@@ -294,11 +309,17 @@ namespace ppp {
                             }
                             if (identity.is_fake_ip) original_host = identity.hostname;
                         }
+#ifdef _WIN32
+                        if (flows) flow_host = original_host;
+#endif
                         if (!ResolveLocalProxyPolicyDestination(policy_snapshot, original_host, true,
                             [&](const std::string& domain, boost::asio::ip::address& address) {
                                 return policy_switcher->ResolvePolicyDestination(domain, policy_snapshot, y, address);
                             }, target)) {
-                            if (target.policy_rejected) policy_switcher->RecordPolicyDecision(policy::PolicyAction::Reject);
+                            if (target.policy_rejected) {
+                                policy_switcher->RecordPolicyDecision(policy::PolicyAction::Reject);
+                                record("reject");
+                            }
                             return ppp::diagnostics::SetLastError(ppp::diagnostics::ErrorCode::NetworkAddressInvalid);
                         }
                         policy_switcher->RecordPolicyDecision(target.action);
@@ -306,13 +327,16 @@ namespace ppp {
                         // traffic: a host socket would leave through the physical default route.
                         if (policy_switcher->ProxySubnetUserspace(NULLPTR) &&
                             policy_switcher->IsVirtualSubnetAddress(target.address)) {
-                            return ConnectUserspaceSubnet(target.address, destinationEP->Port, y);
+                            bool connected = ConnectUserspaceSubnet(target.address, destinationEP->Port, y);
+                            if (connected) record("subnet");
+                            return connected;
                         }
                         if (target.action == policy::PolicyAction::Direct) {
                             const int status = VEthernetNetworkTcpipConnection::Rinetd(self,
                                 exchanger_, context_, strand_, configuration, socket,
                                 boost::asio::ip::tcp::endpoint(target.address, destinationEP->Port),
                                 true, connection_rinetd_, y);
+                            if (status == 0) record("direct");
                             return status == 0;
                         }
                         // Keep the original domain as metadata; the peer connects to the policy DNS result.
@@ -358,6 +382,7 @@ namespace ppp {
                                         ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::SocketConnectFailed);
                                     }
                                 }
+                                if (rinetd_status == 0) record("direct");
                                 return rinetd_status == 0;
                             }
 
@@ -377,6 +402,7 @@ namespace ppp {
                                 ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::HttpProxyApplyFailed);
                             }
                         }
+                        if (mux_status == 0) record("proxy");
                         return mux_status == 0;
                     }
 
@@ -427,6 +453,7 @@ namespace ppp {
                     }
 #endif
                     this->connection_ = std::move(connection);
+                    record("proxy");
                     return true;
                 }
 

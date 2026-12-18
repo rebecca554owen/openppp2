@@ -66,7 +66,7 @@ pub fn upsert_manual_node(
         .filter(|value| !value.is_empty())
         .ok_or(ManualNodeError::InvalidServer)?;
     let parsed = Url::parse(server).map_err(|_| ManualNodeError::InvalidServer)?;
-    if parsed.scheme() != "ppp" || parsed.host_str().is_none() {
+    if !matches!(parsed.scheme(), "ppp" | "tcp" | "ws" | "wss") || parsed.host_str().is_none() {
         return Err(ManualNodeError::InvalidServer);
     }
     let key = root

@@ -94,7 +94,16 @@ fn restore_proxy_with(
     if current == backup.original {
         return std::fs::remove_file(path).map_err(|e| e.to_string());
     }
-    if !force && current != backup.applied {
+    // Windows may disable the proxy but retain the server and bypass list.
+    // Only restore a direct-only baseline when that switch was the sole change.
+    let disabled = backup.original.flags == 1
+        && backup.applied.flags == 3
+        && current.flags == 1
+        && current.server == backup.applied.server
+        && current.bypass == backup.applied.bypass
+        && current.pac == backup.applied.pac
+        && current.pac == backup.original.pac;
+    if !force && current != backup.applied && !disabled {
         return Err("System proxy changed outside OpenPPP2; recovery backup retained".into());
     }
     set(&backup.original)?;
@@ -108,6 +117,33 @@ fn restore_proxy_with(
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn recover_disabled_proxy_only_when_owned() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("backup");
+        let original = ProxySettings {
+            flags: 1,
+            server: String::new(),
+            bypass: String::new(),
+            pac: String::new(),
+        };
+        let state = RefCell::new(original.clone());
+        let query = || Ok(state.borrow().clone());
+        let set = |v: &ProxySettings| {
+            *state.borrow_mut() = v.clone();
+            Ok(())
+        };
+        apply_proxy_with(&path, "127.0.0.1:8080", query, set).unwrap();
+        state.borrow_mut().flags = 1;
+        state.borrow_mut().bypass = "custom".into();
+        assert!(restore_proxy_with(&path, false, query, set).is_err());
+        assert!(path.exists());
+        state.borrow_mut().bypass = "<local>".into();
+        restore_proxy_with(&path, false, query, set).unwrap();
+        assert_eq!(*state.borrow(), original);
+        assert!(!path.exists());
+    }
     #[test]
     fn proxy_recovery_preserves_external_changes_and_pac() {
         let directory = tempfile::tempdir().unwrap();
@@ -246,7 +282,12 @@ mod native {
         fn FindWindowW(class: *const u16, title: *const u16) -> *mut c_void;
         fn ShowWindow(window: *mut c_void, command: i32) -> i32;
         fn SetForegroundWindow(window: *mut c_void) -> i32;
-        fn MessageBoxW(window: *mut c_void, text: *const u16, caption: *const u16, kind: u32) -> i32;
+        fn MessageBoxW(
+            window: *mut c_void,
+            text: *const u16,
+            caption: *const u16,
+            kind: u32,
+        ) -> i32;
     }
     /// Brings the running client's window forward, including one hidden in the tray.
     /// Falls back to a message box when the window cannot be found.

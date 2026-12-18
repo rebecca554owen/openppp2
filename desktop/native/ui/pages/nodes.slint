@@ -1,0 +1,200 @@
+import { LineEdit, CheckBox, TextEdit, ScrollView, ComboBox } from "std-widgets.slint";
+import { MultipathFields, MultipathEditor } from "multipath.slint";
+import { Label, Theme, Action } from "../tokens.slint";
+export struct NodeOptions {
+    multipath: MultipathFields,
+    scheme: string,
+    endpoint: string,
+    guid: string,
+    bandwidth: string,
+    concurrent: string,
+    protocol: string,
+    protocol-key: string,
+    transport: string,
+    transport-key: string,
+    kf: string,
+    kx: string,
+    kl: string,
+    kh: string,
+    http-bind: string,
+    http-port: string,
+    socks-bind: string,
+    socks-port: string,
+    tcp-stack: string,
+    mux: string,
+    mux-mode: string,
+    dns1: string,
+    dns2: string,
+    masked: bool,
+    plaintext: bool,
+    delta-encode: bool,
+    shuffle-data: bool,
+    psk: bool,
+    cached: bool,
+    sync-error: bool,
+    synced: string,
+}
+component Choice inherits HorizontalLayout {
+    in property <string> caption;
+    in property <string> value;
+    in property <[string]> choices;
+    callback update(string);
+    height: 30px;
+    Label { width: 128px; text: root.caption; color: Theme.muted; }
+    ComboBox {
+        model: root.choices;
+        current-value: root.value;
+        selected(v) => { root.update(v); }
+    }
+}
+component Field inherits HorizontalLayout {
+    in property <string> caption;
+    in property <string> value;
+    in property <string> hint;
+    in property <bool> secret;
+    callback update(string);
+    height: 30px;
+    Label { width: 128px; text: root.caption; color: Theme.muted; }
+    LineEdit {
+        text: root.value; placeholder-text: root.hint;
+        input-type: root.secret ? InputType.password : InputType.text;
+        edited(v) => { root.update(v); }
+    }
+}
+export component NodeEditor inherits Rectangle {
+    private property <bool> paths;
+    private property <[string]> ciphers: ["aes-128-cfb", "aes-256-cfb", "aes-128-gcm", "aes-256-gcm", "chacha20-poly1305"];
+    private property <string> inherit-label: root.english ? "Default" : "跟随全局";
+    changed kind => { root.paths = false; }
+    in-out property <NodeOptions> options;
+    in property <bool> english;
+    in property <string> kind;
+    in-out property <string> draft;
+    in-out property <string> name;
+    in-out property <string> address;
+    in-out property <string> subtitle;
+    in-out property <bool> source-enabled;
+    in-out property <bool> advanced;
+    callback change-mode();
+    callback command(string);
+    background: Theme.surface;
+    border-radius: 6px;
+    min-width: 500px;
+    VerticalLayout {
+        padding: 14px; spacing: 10px;
+        HorizontalLayout {
+            height: 30px; spacing: 4px;
+            Label {
+                text: root.kind == "source" ? (root.english ? "Subscription" : "订阅来源") : (root.english ? "Node" : "节点");
+                font-weight: 600; horizontal-stretch: 1;
+            }
+            if root.kind == "node": Action {
+                icon: @image-url("../icons/key-round.svg");
+                label: root.english ? "PSK file" : "PSK 文件";
+                trigger => { root.command("psk"); }
+            }
+            if root.kind != "": Action {
+                icon: @image-url("../icons/download.svg");
+                label: root.english ? "Export" : "导出";
+                trigger => { root.command("export"); }
+            }
+            if root.kind != "": Rectangle { width: 1px; height: 18px; background: Theme.line; }
+            if root.kind != "": Action {
+                label: root.english ? "Form" : "表单"; selected: !root.advanced && !root.paths;
+                trigger => { root.paths = false; if root.advanced { root.change-mode(); } }
+            }
+            if root.kind == "node": Action {
+                label: root.english ? "Paths" : "多路径"; selected: !root.advanced && root.paths;
+                trigger => { if root.advanced { root.change-mode(); } root.paths = true; }
+            }
+            if root.kind != "": Action {
+                label: "JSON"; selected: root.advanced;
+                trigger => { if !root.advanced { root.change-mode(); } }
+            }
+        }
+        if root.kind == "": Label { text: root.english ? "No editable record selected" : "未选择可编辑的项目"; color: Theme.muted; horizontal-alignment: center; }
+        if root.advanced && root.kind != "": TextEdit { text <=> root.draft; }
+        if !root.advanced && root.paths && root.kind == "node": MultipathEditor {
+            fields: root.options.multipath;
+            english: root.english;
+            enable(v) => { root.options.multipath.enabled = v; }
+            policy(v) => { root.options.multipath.policy = v; }
+            maximum(v) => { root.options.multipath.maximum = v; }
+            concurrent(v) => { root.options.multipath.concurrent = v; }
+            grace(v) => { root.options.multipath.grace = v; }
+        }
+        if !root.advanced && !root.paths && root.kind != "": ScrollView {
+          VerticalLayout {
+            alignment: start; spacing: 5px; padding-right: 10px;
+            Label { height: 20px; text: root.english ? "Name" : "名称"; color: Theme.muted; }
+            LineEdit { text <=> root.name; }
+            Label { height: 20px; text: root.english ? "Address" : "地址"; color: Theme.muted; }
+            if root.kind == "source": LineEdit { text <=> root.address; placeholder-text: "https://"; input-type: InputType.password; }
+            if root.kind == "node": HorizontalLayout {
+                height: 30px; spacing: 6px;
+                ComboBox {
+                    width: 108px; model: ["tcp", "ws", "wss", "ppp"];
+                    current-value: root.options.scheme;
+                    selected(v) => { root.options.scheme = v; }
+                }
+                LineEdit { text: root.options.endpoint; placeholder-text: "host:port/path"; edited(v) => { root.options.endpoint = v; } }
+            }
+            if root.kind == "node": Label { height: 20px; text: root.english ? "Description" : "备注"; color: Theme.muted; }
+            if root.kind == "node": LineEdit { text <=> root.subtitle; }
+            if root.kind == "source": CheckBox { text: root.english ? "Enabled" : "启用"; checked <=> root.source-enabled; }
+            if root.kind == "source": Label {
+                height: 26px;
+                text: (root.english ? "Sync · " : "同步 · ") + root.options.synced + (root.options.cached ? (root.english ? "   · Cached" : "   · 已缓存") : "");
+                color: Theme.muted;
+            }
+            if root.kind == "source" && root.options.sync-error: Label { height: 26px; text: root.english ? "Last refresh failed" : "上次刷新失败"; color: #f87171; }
+            if root.kind == "node": VerticalLayout {
+                spacing: 5px;
+                Label { height: 26px; color: Theme.accent; text: root.english ? "Client" : "客户端"; }
+                Field { caption: root.english ? "GUID" : "GUID"; value: root.options.guid; update(v) => { root.options.guid = v; } }
+                Field { caption: root.english ? "Bandwidth" : "带宽"; value: root.options.bandwidth; update(v) => { root.options.bandwidth = v; } }
+                Field { caption: root.english ? "Concurrency" : "并发数"; value: root.options.concurrent; update(v) => { root.options.concurrent = v; } }
+                Label { height: 26px; color: Theme.accent; text: (root.english ? "Encryption" : "加密") + (root.options.psk ? (root.english ? "   · PSK configured" : "   · 已绑定 PSK") : ""); }
+                Choice { caption: root.english ? "Protocol cipher" : "协议算法"; value: root.options.protocol; choices: root.ciphers; update(v) => { root.options.protocol = v; } }
+                Field { caption: root.english ? "Protocol key" : "协议密钥"; value: root.options.protocol-key; secret: true; update(v) => { root.options.protocol-key = v; } }
+                Choice { caption: root.english ? "Transport cipher" : "传输算法"; value: root.options.transport; choices: root.ciphers; update(v) => { root.options.transport = v; } }
+                Field { caption: root.english ? "Transport key" : "传输密钥"; value: root.options.transport-key; secret: true; update(v) => { root.options.transport-key = v; } }
+                Field { caption: root.english ? "kf" : "kf"; value: root.options.kf; update(v) => { root.options.kf = v; } }
+                Field { caption: root.english ? "kx" : "kx"; value: root.options.kx; update(v) => { root.options.kx = v; } }
+                Field { caption: root.english ? "kl" : "kl"; value: root.options.kl; update(v) => { root.options.kl = v; } }
+                Field { caption: root.english ? "kh" : "kh"; value: root.options.kh; update(v) => { root.options.kh = v; } }
+                CheckBox { text: root.english ? "Masked" : "掩码"; checked: root.options.masked; toggled => { root.options.masked = self.checked; } }
+                CheckBox { text: root.english ? "Plaintext" : "明文"; checked: root.options.plaintext; toggled => { root.options.plaintext = self.checked; } }
+                CheckBox { text: root.english ? "Delta encoding" : "差分编码"; checked: root.options.delta-encode; toggled => { root.options.delta-encode = self.checked; } }
+                CheckBox { text: root.english ? "Shuffle" : "数据混排"; checked: root.options.shuffle-data; toggled => { root.options.shuffle-data = self.checked; } }
+                Label { height: 26px; color: Theme.accent; text: root.english ? "Proxy listeners" : "代理监听"; }
+                Field { caption: root.english ? "HTTP bind" : "HTTP 地址"; value: root.options.http-bind; update(v) => { root.options.http-bind = v; } }
+                Field { caption: root.english ? "HTTP port" : "HTTP 端口"; value: root.options.http-port; update(v) => { root.options.http-port = v; } }
+                Field { caption: root.english ? "SOCKS bind" : "SOCKS 地址"; value: root.options.socks-bind; update(v) => { root.options.socks-bind = v; } }
+                Field { caption: root.english ? "SOCKS port" : "SOCKS 端口"; value: root.options.socks-port; update(v) => { root.options.socks-port = v; } }
+                Label { height: 26px; color: Theme.accent; text: root.english ? "Launch overrides" : "节点启动参数覆盖"; }
+                Choice { caption: root.english ? "TCP stack" : "TCP 栈"; value: root.options.tcp-stack == "" ? root.inherit-label : root.options.tcp-stack; choices: [root.inherit-label, "native", "lwip", "xtcp"]; update(v) => { root.options.tcp-stack = v == root.inherit-label ? "" : v; } }
+                Field { caption: root.english ? "MUX" : "复用数量"; value: root.options.mux; hint: "0–65535"; update(v) => { root.options.mux = v; } }
+                Choice { caption: root.english ? "MUX mode" : "复用模式"; value: root.options.mux-mode == "" ? root.inherit-label : root.options.mux-mode; choices: [root.inherit-label, "compat", "flow", "balance", "stripe"]; update(v) => { root.options.mux-mode = v == root.inherit-label ? "" : v; } }
+                Field { caption: root.english ? "DNS 1" : "DNS 1"; value: root.options.dns1; update(v) => { root.options.dns1 = v; } }
+                Field { caption: root.english ? "DNS 2" : "DNS 2"; value: root.options.dns2; update(v) => { root.options.dns2 = v; } }
+            }
+          }
+        }
+        if root.kind != "": Rectangle { height: 1px; background: Theme.line; }
+        if root.kind != "": HorizontalLayout {
+            height: 30px;
+            Action {
+                icon: @image-url("../icons/trash-2.svg");
+                label: root.english ? "Delete" : "删除";
+                trigger => { root.command("delete"); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Action {
+                icon: @image-url("../icons/save.svg");
+                label: root.english ? "Save" : "保存"; selected: true;
+                trigger => { root.command("save"); }
+            }
+        }
+    }
+}

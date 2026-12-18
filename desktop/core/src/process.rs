@@ -226,6 +226,11 @@ impl ProcessManager {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x0800_0000);
         }
+        if spec.args.iter().any(|arg| arg == "--stats-json=stdout") {
+            command
+                .stdout(Stdio::piped())
+                .env("OPENPPP2_PROXY_FLOW_STATS", "1");
+        }
         let mut child = command.spawn()?;
         let pid = child.id();
         *self
@@ -248,7 +253,7 @@ impl ProcessManager {
         let emitter = Arc::clone(&self.emit);
         let send: EventSink = Arc::new(move |event| {
             let mut current = snapshot.lock().expect("snapshot lock poisoned");
-            if current.session_id != session_id {
+            if current.session_id != session_id || current.pid.is_none() {
                 return;
             }
             current.apply(&event);
@@ -261,20 +266,31 @@ impl ProcessManager {
             });
         });
         send(ProcessEvent::State(self.snapshot()));
-        if let Some(stderr) = child.stderr.take() {
+        let (done, receiver) = std::sync::mpsc::channel::<()>();
+        if let Some(stdout) = child.stdout.take() {
             let emit = Arc::clone(&send);
+            let done = done.clone();
             thread::spawn(move || {
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    emit(ProcessEvent::Telemetry(classify_line(&line)));
-                }
+                read_pipe(stdout, true, &emit);
+                drop(done);
             });
         }
+        if let Some(stderr) = child.stderr.take() {
+            let emit = Arc::clone(&send);
+            let done = done.clone();
+            thread::spawn(move || {
+                read_pipe(stderr, false, &emit);
+                drop(done);
+            });
+        }
+        drop(done);
         *slot = Some(child);
         drop(slot);
         monitor_child(
             Arc::clone(&self.child),
             send,
             spec.stats_path,
+            receiver,
             pid,
             Arc::clone(&self.stop_context),
             Arc::clone(&self.exiting),
@@ -409,10 +425,30 @@ impl ProcessManager {
     }
 }
 
+fn read_pipe(reader: impl Read, stream_stats: bool, emit: &EventSink) {
+    let mut sampler = StatsSampler::default();
+    for bytes in BufReader::new(reader).split(b'\n').map_while(Result::ok) {
+        let text = String::from_utf8_lossy(&bytes);
+        let line = text.trim_start_matches('\u{feff}').trim();
+        if line.is_empty() {
+            continue;
+        }
+        if stream_stats && line.starts_with('{') {
+            if let Ok(view) = sampler.consume_line(line) {
+                emit(ProcessEvent::Stats(view));
+            }
+            // A damaged stats frame may contain endpoints and credentials.
+            continue;
+        }
+        emit(ProcessEvent::Telemetry(classify_line(line)));
+    }
+}
+
 fn monitor_child(
     child: Arc<Mutex<Option<Child>>>,
     emit: EventSink,
     stats_path: Option<PathBuf>,
+    pipes_done: std::sync::mpsc::Receiver<()>,
     pid: u32,
     stop_context: Arc<Mutex<StopContext>>,
     exiting: Arc<(Mutex<Option<u32>>, Condvar)>,
@@ -421,6 +457,18 @@ fn monitor_child(
         let mut offset = 0;
         let mut pending = String::new();
         let mut sampler = StatsSampler::default();
+        // Wait outside the child lock so stop() can still signal the process.
+        // A duplicated handle remains valid if another thread reaps the child.
+        #[cfg(windows)]
+        let wait_handle = {
+            use std::os::windows::io::AsHandle;
+            child
+                .lock()
+                .expect("process lock poisoned")
+                .as_ref()
+                .filter(|p| p.id() == pid)
+                .and_then(|p| p.as_handle().try_clone_to_owned().ok())
+        };
         loop {
             if !child
                 .lock()
@@ -457,6 +505,9 @@ fn monitor_child(
                 }
             };
             if let Some(exit) = exit {
+                // Channel disconnects when both readers finish. A descendant
+                // can inherit either pipe, so bound the combined wait.
+                let _ = pipes_done.recv_timeout(Duration::from_millis(500));
                 if let Some(path) = &stats_path {
                     read_stats(path, &mut offset, &mut pending, &mut sampler, &emit);
                 }
@@ -465,15 +516,27 @@ fn monitor_child(
                 exiting.1.notify_all();
                 break;
             }
+            #[cfg(windows)]
+            if let Some(handle) = &wait_handle {
+                use std::os::windows::io::AsRawHandle;
+                #[link(name = "kernel32")]
+                extern "system" {
+                    fn WaitForSingleObject(handle: *mut std::ffi::c_void, timeout: u32) -> u32;
+                }
+                // Wake on exit or the next 1 Hz telemetry tick. Fall back to
+                // short polling on WAIT_FAILED instead of spinning.
+                let result = unsafe { WaitForSingleObject(handle.as_raw_handle(), 1000) };
+                if matches!(result, 0 | 258) {
+                    continue;
+                }
+            }
             thread::sleep(Duration::from_millis(50));
         }
     });
 }
 
 fn exit_info(status: std::process::ExitStatus, stop_context: &Arc<Mutex<StopContext>>) -> ExitInfo {
-    let context = *stop_context
-        .lock()
-        .expect("stop context lock poisoned");
+    let context = *stop_context.lock().expect("stop context lock poisoned");
     ExitInfo {
         code: status.code(),
         success: status.success() && !context.forced,
@@ -534,11 +597,16 @@ fn request_graceful_stop(pid: u32) -> bool {
         fn AttachConsole(process_id: u32) -> i32;
         fn FreeConsole() -> i32;
         fn GenerateConsoleCtrlEvent(ctrl_event: u32, process_group_id: u32) -> i32;
-        fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
+        fn SetConsoleCtrlHandler(
+            handler: Option<unsafe extern "system" fn(u32) -> i32>,
+            add: i32,
+        ) -> i32;
     }
     const CTRL_C_EVENT: u32 = 0;
     static CONSOLE: Mutex<()> = Mutex::new(());
-    let _guard = CONSOLE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = CONSOLE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     unsafe {
         FreeConsole();
         if AttachConsole(pid) == 0 {
@@ -561,8 +629,59 @@ fn request_graceful_stop(pid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(unix)]
     use std::sync::mpsc;
+
+    #[test]
+    fn stdout_text_and_malformed_frames_are_separated() {
+        let (tx, rx) = mpsc::channel();
+        let emit: EventSink = Arc::new(move |event| tx.send(event).unwrap());
+        read_pipe(
+            &b"startup\r\n{broken-frame\n\xff\n\nclient connected\n"[..],
+            true,
+            &emit,
+        );
+        let messages: Vec<_> = rx
+            .try_iter()
+            .map(|event| match event {
+                ProcessEvent::Telemetry(t) => t.message,
+                _ => panic!("unexpected event"),
+            })
+            .collect();
+        assert_eq!(messages, ["startup", "\u{fffd}", "client connected"]);
+    }
+
+    #[test]
+    fn both_pipes_are_drained_before_immediate_exit() {
+        #[cfg(windows)]
+        let spec = CommandSpec::new("powershell.exe", ["-NoProfile", "-Command", "[Console]::Out.WriteLine('startup'); [Console]::Error.WriteLine('last-error'); exit 3; #", "--stats-json=stdout"]);
+        #[cfg(unix)]
+        let spec = CommandSpec::new(
+            "sh",
+            [
+                "-c",
+                "echo startup; echo last-error >&2; exit 3",
+                "--stats-json=stdout",
+            ],
+        );
+        let (tx, rx) = mpsc::channel();
+        let mut manager = ProcessManager::new(move |event| {
+            let _ = tx.send(event);
+        });
+        manager.start(spec).unwrap();
+        let mut messages = Vec::new();
+        loop {
+            match rx.recv_timeout(Duration::from_secs(5)).unwrap().event {
+                ProcessEvent::Telemetry(t) => messages.push(t.message),
+                ProcessEvent::Exited(exit) => {
+                    assert_eq!(exit.code, Some(3));
+                    break;
+                }
+                _ => (),
+            }
+        }
+        messages.sort();
+        assert_eq!(messages, ["last-error", "startup"]);
+    }
 
     #[cfg(unix)]
     #[test]
@@ -613,7 +732,9 @@ mod tests {
         manager.mark_recovery_pending();
         assert_eq!(manager.snapshot().status, "recovery_pending");
         assert!(manager.snapshot().recovery_pending);
-        assert!(manager.start(CommandSpec::new("sh", ["-c", "exit 0"])).is_ok());
+        assert!(manager
+            .start(CommandSpec::new("sh", ["-c", "exit 0"]))
+            .is_ok());
     }
 
     #[cfg(unix)]
