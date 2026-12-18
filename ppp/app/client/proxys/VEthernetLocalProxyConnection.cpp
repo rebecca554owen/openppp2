@@ -67,15 +67,15 @@ namespace ppp {
                     uint64_t rx = final_rx_bytes_;
                     uint64_t tx = final_tx_bytes_;
                     if (!finalized_counters_) {
-                        if (auto mux = connection_mux_; NULLPTR != mux) {
+                        if (auto mux = telemetry_mux_.lock(); NULLPTR != mux) {
                             rx = mux->get_rx_bytes();
                             tx = mux->get_tx_bytes();
                         }
-                        else if (auto rinetd = connection_rinetd_; NULLPTR != rinetd) {
+                        else if (auto rinetd = telemetry_rinetd_.lock(); NULLPTR != rinetd) {
                             rx = rinetd->GetRxBytes();
                             tx = rinetd->GetTxBytes();
                         }
-                        else if (auto conn = connection_; NULLPTR != conn) {
+                        else if (auto conn = telemetry_connection_.lock(); NULLPTR != conn) {
                             rx = conn->GetRxBytes();
                             tx = conn->GetTxBytes();
                         }
@@ -380,7 +380,10 @@ namespace ppp {
                         if (policy_name != nullptr && *policy_name != '\0') {
                             policy_ = policy_name;
                         }
-                        if (record_rtt) {
+                        if (record_rtt && !finalized_counters_) {
+                            telemetry_mux_ = connection_mux_;
+                            telemetry_rinetd_ = connection_rinetd_;
+                            telemetry_connection_ = connection_;
                             uint64_t now_ms = Executors::GetTickCount();
                             uint64_t delta = now_ms >= connect_started_ms ? (now_ms - connect_started_ms) : 0;
                             connect_ms_ = static_cast<uint32_t>(std::min<uint64_t>(delta, 60000));
@@ -561,8 +564,8 @@ namespace ppp {
                         ios_child_transmission_slot_generation_ = ios_child_slot_generation;
                     }
 #endif
-                    set_telemetry(std::string(), destinationEP->Port, "Proxy", true);
                     this->connection_ = std::move(connection);
+                    set_telemetry(std::string(), destinationEP->Port, "Proxy", true);
                     return true;
                 }
 

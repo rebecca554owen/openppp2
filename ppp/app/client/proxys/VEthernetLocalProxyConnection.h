@@ -166,6 +166,10 @@ namespace ppp {
                     std::shared_ptr<vmux::vmux_skt>                                     connection_mux_;
                     std::shared_ptr<UserspaceSubnetBridge>                              connection_userspace_;
                     mutable std::mutex                                                  telemetry_sync_;
+                    // Counter-only references; both publication and snapshots hold telemetry_sync_.
+                    std::weak_ptr<VirtualEthernetTcpipConnection> telemetry_connection_;
+                    std::weak_ptr<RinetdConnection> telemetry_rinetd_;
+                    std::weak_ptr<vmux::vmux_skt> telemetry_mux_;
                     uint64_t                                                            telemetry_id_ = 0;
                     uint16_t                                                            local_port_ = 0;
                     int                                                                 target_port_ = 0;
