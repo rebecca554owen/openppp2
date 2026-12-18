@@ -51,6 +51,7 @@ constexpr uint64_t Now = 10000;
 constexpr uint64_t FrameSize = 16384;
 
 struct vmux_net final {
+    const bool scheduler_experiments_on_ = true; // Compare the lab path, not release defaults.
     struct vmux_hdr { std::uint8_t bytes[9]; };
     static constexpr size_t max_buffers_size = UINT16_MAX - sizeof(vmux_hdr);
     using AdaptiveCreditBatch = ppp::app::mux::MuxAdaptiveCreditBatch;

@@ -85,6 +85,8 @@ Congestion window budget; `0` = unlimited; negatives or positives below 1 MiB fa
 
 ### `intent`
 
+The unaccepted VMUX scheduler experiments (credit-plan batching, ordinary write preflight trial, and bounded short-PUSH bypass) are **off by default**. Lab builds may set the CMake option `-DENABLE_VMUX_SCHEDULER_EXPERIMENTS=ON`; do not use that option for standard releases. This option does not enable TCP intent routing, and does not imply the #156 throughput gate passed.
+
 TCP intent routing is off by default. To enable both directions on an existing multipath deployment, add `"intent": { "enabled": true }` to the `mux` object on both endpoints. A new multipath deployment also needs client and server multipath enabled and a matching active transport authentication key. Enabling intent requests `flow_v2` during negotiation. Cross-carrier intent routing takes effect when the peers negotiate it.
 
 The default `auto` mode applies the first matching destination-port rule and uses observed traffic behavior for unmatched connections. Rules are optional. Use `behavior` for behavior alone or `rules` for explicit port assignments. Each rule contains an `intent` of `latency` or `bandwidth` and a `ports` array. Classification locks for the connection lifetime. Small frames from an `unknown` flow prefer the lowest-RTT path.
