@@ -362,8 +362,8 @@ public:
     bool CheckFullMuxReceiveQueue(bool dispose_while_full) {
         // Each small frame seals into one MuxRecord. With no logical reader,
         // the last of these records crosses the 128-record receive bound.
-        constexpr int frames = 129;
-        constexpr int frame_size = 256;
+        static constexpr int frames = 129;
+        static constexpr int frame_size = 256;
         client_statistics_->Clear();
         server_statistics_->Clear();
         std::atomic<bool> sent{false}, send_done{false};
@@ -392,7 +392,7 @@ public:
 
         const auto probe_written = std::make_shared<std::atomic_int>(0);
         const auto probe_read = std::make_shared<std::atomic_int>(0);
-        constexpr char probe = 'P';
+        static constexpr char probe = 'P';
         if (!ppp::coroutines::YieldContext::Spawn(nullptr, *context_, server_strand_.get(),
             [this, probe_read](ppp::coroutines::YieldContext& y) noexcept {
                 int length = 0;
