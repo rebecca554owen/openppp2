@@ -5,6 +5,8 @@
 #include <ppp/app/protocol/VirtualEthernetTcpipConnection.h>
 #include <ppp/app/mux/MuxTransportAdapter.h>
 #include <ppp/app/mux/MuxCoordinator.h>
+#include <ppp/app/mux/MuxCarrierPathId.h>
+#include <ppp/transmissions/MultipathTransmission.h>
 #include <ppp/app/protocol/templates/TVEthernetTcpipConnection.h>
 #include <ppp/diagnostics/Error.h>
 
@@ -20,25 +22,14 @@ namespace ppp {
     namespace app {
         namespace server {
             namespace {
+                static_assert(mux::MuxBinaryCarrierPrefix ==
+                    transmissions::MultipathTransmission::BinaryFramingCarrierIdPrefix);
+                static_assert(mux::MuxBinaryReplyCarrierPrefix ==
+                    transmissions::MultipathTransmission::BinaryFramingReplyCarrierIdPrefix);
+
                 std::string CarrierPathId(const ppp::string& carrier_id) noexcept {
-                    const std::string value(carrier_id.begin(), carrier_id.end());
-                    constexpr std::string_view binary_prefix = "carrier/b1/";
-                    constexpr std::string_view plain_prefix = "carrier/";
-                    std::string_view rest(value);
-                    if (rest.rfind(binary_prefix, 0) == 0) {
-                        rest.remove_prefix(binary_prefix.size());
-                    }
-                    elif(rest.rfind(plain_prefix, 0) == 0) {
-                        rest.remove_prefix(plain_prefix.size());
-                    }
-                    else {
-                        return {};
-                    }
-                    const std::size_t separator = rest.find('/');
-                    if (separator == std::string_view::npos || separator == 0 || separator > 64) {
-                        return {};
-                    }
-                    return std::string(rest.substr(0, separator));
+                    return std::string(mux::DecodeMuxCarrierPathLabel(
+                        std::string_view(carrier_id.data(), carrier_id.size())));
                 }
             }
 

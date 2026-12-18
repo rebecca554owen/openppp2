@@ -1,6 +1,7 @@
 #include <ppp/stdafx.h>
 #include <ppp/app/mux/vmux_net.h>
 #include <ppp/app/mux/vmux_skt.h>
+#include <ppp/app/mux/MuxCarrierPathId.h>
 #include <ppp/configurations/AppConfiguration.h>
 #include <ppp/transmissions/TransmissionFrameLimits.h>
 
@@ -514,6 +515,10 @@ struct vmux_net_test_access {
     }
     static bool LinkHasByteCredit(vmux_net& mux, const vmux_net::vmux_linklayer_ptr& link, int len) {
         return RunOnStrand(mux, [&]() { return mux.link_has_byte_credit(link, len); });
+    }
+
+    static constexpr std::size_t HeaderBytes() noexcept {
+        return sizeof(vmux_net::vmux_hdr);
     }
 
     static std::size_t MinimumWindowBytes() {
@@ -2250,6 +2255,110 @@ void TestAcceleratedCarrierWriteCredit() {
         "the logical rejection isolates only the rejecting carrier");
 }
 
+std::vector<std::pair<std::string, std::string>> MuxCarrierPathLabelCases() {
+    const std::string nonce = "0123456789abcdef0123456789abcdef";
+    const std::string reply = "carrier/b1/reply/";
+    const std::string max_id(64, 'x');
+    const std::string overlong(65, 'x');
+    return {
+        {reply + "path1/" + nonce, "path1"},
+        {reply + "path2/" + nonce, "path2"},
+        {reply + "path3/" + nonce, "path3"},
+        {reply + "Desk-2.wan/" + nonce, "Desk-2.wan"},
+        {reply + "reply/" + nonce, "reply"},
+        {"carrier/path3/old", "path3"},
+        {"carrier/b1/path2/old", "path2"},
+        {reply + nonce, "reply"},
+        {"carrier/reply/" + nonce, "reply"},
+        {reply + "path1/", "reply"},
+        {reply + "path1/legacy", "reply"},
+        {reply + "path1/" + nonce.substr(1), "reply"},
+        {reply + "path1/" + nonce + "0", "reply"},
+        {reply + "path1/" + nonce + "/extra", "reply"},
+        {reply + "path1/F" + nonce.substr(1), "reply"},
+        {reply + "/" + nonce, "reply"},
+        {reply + "path_id/" + nonce, "reply"},
+        {reply + "path!id/" + nonce, "reply"},
+        {reply + max_id + "/" + nonce, max_id},
+        {reply + overlong + "/" + nonce, "reply"},
+        {"carrier/b1/" + max_id + "/old", max_id},
+        {"carrier/b1/" + overlong + "/old", ""},
+        {"carrier/b1/missing-slash", ""},
+        {"carrier//old", ""},
+        {"unrelated/path3/old", ""},
+    };
+}
+void TestAuthenticatedCarrierPathLabels() {
+    for (const auto& [carrier_id, expected] : MuxCarrierPathLabelCases()) {
+        if (ppp::app::mux::DecodeMuxCarrierPathLabel(carrier_id) != expected)
+            throw std::runtime_error("carrier path label mismatch for " + carrier_id + ": expected " + expected);
+    }
+}
+void TestShortFrameUsesResidualCreditWithoutStarvingBulk() {
+    using Access = vmux::vmux_net_test_access;
+    const auto run = [&](bool failover, bool independent_paths, bool authenticated_reply_ids = false) {
+        auto mux = MakeMux(true);
+        Access::ConfigureFlowV2(*mux, 65536, 1000);
+        mux->set_multipath_scheduler_policy(true, failover);
+        const auto attach = [&](std::uint16_t id, const char* path) {
+            auto link = Access::MakeDeadLink(true);
+            auto carrier = std::make_shared<SchedulerTestTransport>();
+            auto wire = std::make_shared<CaptureTransmission>(
+                mux->get_context(), mux->get_strand(), mux->AppConfiguration);
+            wire->SetMaxPendingBytes(16 * 1024);
+            carrier->transmission = wire;
+            link->connection = carrier;
+            link->id_ = id;
+            link->path_id_ = path;
+            Access::AttachLink(*mux, link);
+            return std::make_pair(link, wire);
+        };
+        const auto label = [authenticated_reply_ids](const char* path) {
+            if (!authenticated_reply_ids) return std::string(path);
+            const auto carrier_id = std::string("carrier/b1/reply/") + path +
+                "/0123456789abcdef0123456789abcdef";
+            return std::string(ppp::app::mux::DecodeMuxCarrierPathLabel(carrier_id));
+        };
+        const auto primary_label = label("wan-a");
+        const auto backup_label = label(independent_paths ? "wan-b" : "wan-a");
+        auto [primary, primary_wire] = attach(1, primary_label.c_str());
+        auto [backup, backup_wire] = attach(2, backup_label.c_str());
+        Access::SetQueuedBytes(primary, 15000);
+        Access::SetQueuedBytes(backup, 16 * 1024);
+        Require(Access::PostPush(*mux, 7, 8192), "queue a large PUSH that does not fit a carrier's current credit");
+        Require(Access::PostPush(*mux, 8, 384), "queue an independent small PUSH");
+        DrainContext(mux);
+        const bool expect_bypass = !failover && independent_paths;
+        const auto count = expect_bypass ? 1u : 0u;
+        Require(primary_wire->frames.size() == count &&
+            Access::TxDataFrames(*mux) == 2u - count && backup_wire->frames.empty(),
+            "only default adaptive scheduling of independent routes can use residual short-frame credit");
+        if (expect_bypass) {
+            Require(primary_wire->frames[0].length == 384 + Access::HeaderBytes(),
+                "the independent small PUSH uses the residual credit");
+        }
+        Require(Access::PostPush(*mux, 8, 384), "queue a second small PUSH");
+        DrainContext(mux);
+        Require(primary_wire->frames.size() == count && Access::TxDataFrames(*mux) == 3u - count,
+            "a blocked bulk head only yields once while waiting for credit");
+        Access::SetQueuedBytes(primary, 0);
+        Require(Access::ProcessTxAll(*mux), "restore primary carrier credit");
+        DrainContext(mux);
+        Require(primary_wire->frames.size() == 3 &&
+            primary_wire->frames[count].length == 8192 + Access::HeaderBytes() &&
+            Access::TxDataFrames(*mux) == 0 && backup_wire->frames.empty(),
+            "returned credit services the large head before admitting another short frame");
+    };
+    run(false, true);
+    run(false, false);
+    run(true, true);
+    // Repeat the production DRR/credit path using labels derived from real
+    // server-side authenticated-reply ID syntax rather than synthetic labels.
+    run(false, true, true);
+    run(false, false, true);
+    run(true, true, true);
+}
+
 void TestReliableFlowWriteFailurePreservesRetainedPayload() {
     using Access = vmux::vmux_net_test_access;
     const auto check = [](bool survivor, bool acknowledged) {
@@ -3028,7 +3137,15 @@ void TestPathRuntimeStatsAggregateCarriersByStablePathId() {
 
 int main(int argc, char** argv) {
     try {
+        if (argc == 2 && std::strcmp(argv[1], "--carrier-path-label") == 0) {
+            TestAuthenticatedCarrierPathLabels();
+            TestShortFrameUsesResidualCreditWithoutStarvingBulk();
+            std::cout << "vmux_carrier_path_label_test: ok" << std::endl;
+            return 0;
+        }
+
         if (argc == 2 && std::strcmp(argv[1], "--multipath-routing") == 0) {
+            TestShortFrameUsesResidualCreditWithoutStarvingBulk();
             TestIntentBandwidthKeepsEligibleCustomAndLastRoutes();
             TestIntentBandwidthFallbackReservesPrimaryLatencyPath();
             TestIntentCarrierRecoveryAndDuplicateDelivery();
@@ -3087,6 +3204,8 @@ int main(int argc, char** argv) {
         TestFastRetransmitOffByDefaultIgnoresDupAckHoles();
         TestFirstFastRetryUsesTheOriginalCarrierFeedbackTime();
         TestFastRetryBudgetExpiresOnlyAfterDistinctAttempts();
+        TestAuthenticatedCarrierPathLabels();
+        TestShortFrameUsesResidualCreditWithoutStarvingBulk();
         TestIntentBandwidthKeepsEligibleCustomAndLastRoutes();
         TestIntentBandwidthFallbackReservesPrimaryLatencyPath();
         TestReliableFlowWriteFailurePreservesRetainedPayload();

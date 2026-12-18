@@ -363,6 +363,7 @@ namespace vmux {
         struct tx_packet : rx_packet {
             tx_completion_ptr                                                       completion;
             bool                                                                    assign_seq = false; ///< compat: global sequence still to be assigned when the frame is handed to a carrier.
+            bool                                                                    short_credit_yielded = false; ///< A default flow-v2 bulk head has already allowed one short send.
         };
 
         typedef vmux::list<vmux_linklayer_ptr>                                      vmux_linklayer_list;
@@ -896,7 +897,7 @@ namespace vmux {
         static uint32_t                                                             peek_connection_id(const std::shared_ptr<Byte>& packet, int packet_length) noexcept;
 
         /** @brief Drain queued transmit packets using the legacy scheduler. */
-        bool                                                                        process_tx_compat_packets(bool interactive_only = false) noexcept;
+        bool                                                                        process_tx_compat_packets(bool interactive_only = false, bool* one_short_sent = nullptr) noexcept;
         /** @brief Drain the high-priority control-frame queue first (flow v2).
          *  @return false on a hard send failure, true otherwise.
          *  @details Control frames (syn/syn_ok/acceleration/keep_alived/mux_mode_set)

@@ -5376,7 +5376,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
     }
 
     /** @brief Drains queued packets across free links using per-flow byte DRR. */
-    bool vmux_net::process_tx_compat_packets(bool interactive_only) noexcept {
+    bool vmux_net::process_tx_compat_packets(bool interactive_only, bool* one_short_sent) noexcept {
         while (!tx_links_.empty() && tx_data_frames_ > 0) {
             tx_packet nexting_packet;
             if (!drr_pop_next(nexting_packet, interactive_only)) {
@@ -5394,12 +5394,56 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             vmux_linklayer_ptr linklayer = tx_link_pick(nexting_packet.length, new_payload, 0, intent);
             if (NULLPTR == linklayer) {
                 const bool bulk_head = nexting_packet.length > 4096 || intent == ppp::app::mux::TcpIntent::Bandwidth;
+                const int multipath_policy = multipath_scheduler_policy_.load(std::memory_order_acquire);
+                const bool flow_v2_multipath = bulk_head && !interactive_only &&
+                    ordering_mode_ == ordering_flow_v2 && multipath_policy >= 0;
+                const bool intent_bypass = flow_v2_multipath && intent_routing_enabled();
+                // In the default policy a large frame may not fit even
+                // though an independent small PUSH fits the remaining credit.
+                // Bound the number of streams probed and borrow at most one
+                // short send per blocked head, without changing path policy.
+                const bool seek_default_bypass = flow_v2_multipath && !intent_bypass && multipath_policy == 0 &&
+                    new_payload && !nexting_packet.short_credit_yielded &&
+                    active_tx_flows_.size() <= 16 &&
+                    std::any_of(active_tx_flows_.begin(), active_tx_flows_.end(), [&](uint32_t other) {
+                        if (other == cid) return false;
+                        const auto it = tx_flows_.find(other);
+                        if (it == tx_flows_.end() || it->second.queue.empty()) return false;
+                        const auto& head = it->second.queue.front();
+                        return head.buffer && head.length >= static_cast<int>(sizeof(vmux_hdr)) &&
+                            head.length <= 4096 && reinterpret_cast<const vmux_hdr*>(head.buffer.get())->cmd == cmd_push;
+                    });
+                std::string_view first_route;
+                // Do not compete for the only route's credit, or alter a
+                // failover recovery. This fallback is for independent
+                // usable routes in default adaptive flow_v2 only.
+                const bool default_bypass = seek_default_bypass &&
+                    std::any_of(rx_links_.begin(), rx_links_.end(), [&](const auto& link) {
+                        if (!is_linklayer_active(link) || link->id_ == 0 || link->path_id_.empty()) return false;
+                        if (first_route.empty()) {
+                            first_route = link->path_id_;
+                            return false;
+                        }
+                        return first_route != link->path_id_;
+                    });
+                const auto blocked = default_bypass ? nexting_packet.buffer : nullptr;
                 drr_requeue_front(std::move(nexting_packet));
-                // A large frame can exhaust its own pool's credit while a
-                // separate flow still has an idle interactive carrier.
-                if (bulk_head && !interactive_only && active_tx_flows_.size() > 1 && intent_routing_enabled() &&
-                    ordering_mode_ == ordering_flow_v2 && multipath_scheduler_policy_.load(std::memory_order_acquire) >= 0) {
+                if (intent_bypass && active_tx_flows_.size() > 1) {
                     return process_tx_compat_packets(true);
+                }
+                if (default_bypass) {
+                    bool sent = false;
+                    const bool ok = process_tx_compat_packets(true, &sent);
+                    auto flow = tx_flows_.find(cid);
+                    if (flow != tx_flows_.end() && !flow->second.queue.empty() &&
+                        flow->second.queue.front().buffer == blocked) {
+                        flow->second.queue.front().short_credit_yielded = sent;
+                        const auto it = std::find(active_tx_flows_.begin(), active_tx_flows_.end(), cid);
+                        if (it != active_tx_flows_.end()) {
+                            active_tx_flows_.splice(active_tx_flows_.begin(), active_tx_flows_, it);
+                        }
+                    }
+                    return ok;
                 }
                 break; // An ACK or local write completion returns credit.
             }
@@ -5407,6 +5451,11 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             if (!tx_send_on(linklayer, nexting_packet)) {
                 drr_requeue_front(std::move(nexting_packet));
                 continue; // the refusing carrier was withdrawn
+            }
+            if (one_short_sent) {
+                *one_short_sent = true;
+                ppp::telemetry::Count("mux.tx.short_credit_bypass", 1);
+                return true;
             }
             if (interactive_only && rtx_pending_.empty()) {
                 ppp::telemetry::Count("mux.intent.interactive_credit_bypass", 1);
