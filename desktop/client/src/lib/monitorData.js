@@ -470,4 +470,3 @@ export function deriveConnectionPolicy(state) {
   if (!match) return 'unknown'
   return match[1].toLowerCase()
 }
-
