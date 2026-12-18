@@ -1080,6 +1080,11 @@ namespace vmux {
         vmux_intent_map                                                             intent_classifiers_; ///< connection_id -> bounded TCP intent classifier.
         vmux::unordered_map<uint32_t, ppp::app::mux::TcpIntent>                    flow_intents_;      ///< Sticky intent by logical connection.
         ppp::app::mux::TcpIntentConfig                                               intent_config_;
+#if defined(OPENPPP2_VMUX_SCHEDULER_EXPERIMENTS) && OPENPPP2_VMUX_SCHEDULER_EXPERIMENTS
+        bool                                                                        scheduler_experiments_on_ = true;  ///< Lab builds only.
+#else
+        bool                                                                        scheduler_experiments_on_ = false;
+#endif
         std::vector<ppp::app::mux::TcpIntentRule>                                   intent_rules_;
         std::atomic<bool>                                                           intent_routing_enabled_{false};
         vmux_tx_active_list                                                         active_tx_flows_;   ///< RR ring of cids with non-empty TX queues (strand-affine).

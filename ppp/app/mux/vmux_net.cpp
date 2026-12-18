@@ -1688,7 +1688,10 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         // The whole session uses one stateless plan. Cache it only in the
         // batch so computing a credit per eligible candidate doesn't rebuild
         // the same plan and read every other carrier's telemetry each time.
-        if (!batch.plan) {
+        if (!scheduler_experiments_on_ || !batch.plan) {
+            // With experiments off, rebuild and sample time for each candidate
+            // as in the established stateless credit path.
+            const auto plan_now_ms = scheduler_experiments_on_ ? batch.now_ms : now_tick();
             auto& plan = batch.plan.emplace();
             Scheduler::FlightCreditRequest requests[Scheduler::MaxCandidates] = {};
             std::size_t count = 0;
@@ -1700,10 +1703,10 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                     break;
                 }
                 const auto other_telemetry = other.get() == &link
-                    ? telemetry : get_link_telemetry(*other, batch.now_ms);
+                    ? telemetry : get_link_telemetry(*other, plan_now_ms);
                 auto& request = requests[count];
                 request = Scheduler::MakeFlightCreditRequest(other->id_,
-                    other_telemetry, true, batch.now_ms,
+                    other_telemetry, true, plan_now_ms,
                     discovery_budget_for(*other, other_telemetry));
                 // A below-BDP carrier retains its ordinary share without borrowing.
                 request.borrow_eligible = other_telemetry.at_capacity &&
@@ -2529,7 +2532,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         // the encoded size; WriteBytes still enforces its hard limit and a
         // rejection is delivered through the normal write completion.
         // This is not a bypass for secure records or any pending/posted write.
-        const bool ordinary_empty_attempt = bytes_full && base_.acceleration_ &&
+        const bool ordinary_empty_attempt = scheduler_experiments_on_ && bytes_full && base_.acceleration_ &&
             pending_items == 0 && pending_bytes == 0 && outstanding_writes == 0 && linklayer->queued_bytes_ == 0 &&
             transmission->GetAuthenticatedCarrierMethod() != ppp::transmissions::AuthenticatedCarrierMethod::MultipathNoiseV1;
         if (items_full || (bytes_full && !ordinary_empty_attempt)) {
@@ -5406,7 +5409,8 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                 // though an independent small PUSH fits the remaining credit.
                 // Bound the number of streams probed and borrow at most one
                 // short send per blocked head, without changing path policy.
-                const bool seek_default_bypass = flow_v2_multipath && !intent_bypass && multipath_policy == 0 &&
+                const bool seek_default_bypass = scheduler_experiments_on_ && flow_v2_multipath &&
+                    !intent_bypass && multipath_policy == 0 &&
                     new_payload && !nexting_packet.short_credit_yielded &&
                     active_tx_flows_.size() <= 16 &&
                     std::any_of(active_tx_flows_.begin(), active_tx_flows_.end(), [&](uint32_t other) {

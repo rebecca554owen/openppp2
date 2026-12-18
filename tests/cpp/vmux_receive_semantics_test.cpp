@@ -55,6 +55,9 @@ struct vmux_net_test_access {
             return true;
         });
     }
+    static void SetSchedulerExperiments(vmux_net& mux, bool enabled) {
+        mux.scheduler_experiments_on_ = enabled;
+    }
     static void ConfigureFlowV2(
         vmux_net& mux,
         std::size_t reorder_cap_bytes,
@@ -2316,6 +2319,7 @@ void TestAcceleratedCarrierWriteCredit() {
     // Exercise the real encoder, WriteBytes hard check and asynchronous VMUX
     // completion. A survivor remains attached even though both limits are tiny.
     Access::ConfigureFlowV2(*mux, 65536, 1000);
+    Access::SetSchedulerExperiments(*mux, true); // Exercise the lab-only empty-queue write attempt.
     auto primary_wire = std::static_pointer_cast<CaptureTransmission>(primary->connection->GetTransmission());
     Require(mux->AppConfiguration->Normalize(), "initialize the real frame codec");
     primary_wire->use_encoded_write_queue = true;
@@ -2384,8 +2388,9 @@ void TestAuthenticatedCarrierPathLabels() {
 }
 void TestShortFrameUsesResidualCreditWithoutStarvingBulk() {
     using Access = vmux::vmux_net_test_access;
-    const auto run = [&](bool failover, bool independent_paths, bool authenticated_reply_ids = false) {
+    const auto run = [&](bool enabled, bool failover, bool independent_paths, bool authenticated_reply_ids = false) {
         auto mux = MakeMux(true);
+        Access::SetSchedulerExperiments(*mux, enabled);
         Access::ConfigureFlowV2(*mux, 65536, 1000);
         mux->set_multipath_scheduler_policy(true, failover);
         const auto attach = [&](std::uint16_t id, const char* path) {
@@ -2416,7 +2421,7 @@ void TestShortFrameUsesResidualCreditWithoutStarvingBulk() {
         Require(Access::PostPush(*mux, 7, 8192), "queue a large PUSH that does not fit a carrier's current credit");
         Require(Access::PostPush(*mux, 8, 384), "queue an independent small PUSH");
         DrainContext(mux);
-        const bool expect_bypass = !failover && independent_paths;
+        const bool expect_bypass = enabled && !failover && independent_paths;
         const auto count = expect_bypass ? 1u : 0u;
         Require(primary_wire->frames.size() == count &&
             Access::TxDataFrames(*mux) == 2u - count && backup_wire->frames.empty(),
@@ -2437,14 +2442,15 @@ void TestShortFrameUsesResidualCreditWithoutStarvingBulk() {
             Access::TxDataFrames(*mux) == 0 && backup_wire->frames.empty(),
             "returned credit services the large head before admitting another short frame");
     };
-    run(false, true);
-    run(false, false);
-    run(true, true);
-    // Repeat the production DRR/credit path using labels derived from real
-    // server-side authenticated-reply ID syntax rather than synthetic labels.
-    run(false, true, true);
-    run(false, false, true);
+    run(false, false, true); // Default OFF: the large head waits and no short frame bypasses it.
+    run(true, false, true);
+    run(true, false, false);
     run(true, true, true);
+    // Repeat with real authenticated-reply ID syntax.
+    run(false, false, true, true);
+    run(true, false, true, true);
+    run(true, false, false, true);
+    run(true, true, true, true);
 }
 
 void TestReliableFlowWriteFailurePreservesRetainedPayload() {
@@ -3233,7 +3239,6 @@ int main(int argc, char** argv) {
 
         if (argc == 2 && std::strcmp(argv[1], "--carrier-path-label") == 0) {
             TestAuthenticatedCarrierPathLabels();
-            TestShortFrameUsesResidualCreditWithoutStarvingBulk();
             std::cout << "vmux_carrier_path_label_test: ok" << std::endl;
             return 0;
         }
