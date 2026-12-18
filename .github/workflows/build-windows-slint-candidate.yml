@@ -16,8 +16,36 @@ jobs:
     with:
       portable_candidate: true
 
+  fallback:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Validate and bundle the Tauri fallback frontend
+        working-directory: desktop/client
+        shell: pwsh
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal
+      - name: Verify Tauri fallback release executable
+        working-directory: desktop
+        run: cargo +1.95.0 build --locked --release --target x86_64-pc-windows-msvc -p openppp2-client-desktop --bin openppp2-client-app
+
   candidate:
-    needs: kernel
+    needs: [kernel, fallback]
     runs-on: windows-2022
     timeout-minutes: 45
     env:
