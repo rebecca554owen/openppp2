@@ -1462,11 +1462,13 @@ fn subscription_payload(
 }
 
 fn display_address(server: &str) -> String {
-    let body = server.strip_prefix("ppp://").unwrap_or(server);
-    let body = body
-        .strip_prefix("ws/")
-        .or_else(|| body.strip_prefix("wss/"))
-        .unwrap_or(body);
+    let normalized = crate::config::normalize_kernel_server_uri(server);
+    let body = normalized
+        .strip_prefix("ppp://")
+        .or_else(|| normalized.strip_prefix("tcp://"))
+        .or_else(|| normalized.strip_prefix("wss://"))
+        .or_else(|| normalized.strip_prefix("ws://"))
+        .unwrap_or(&normalized);
     body.split('/').next().unwrap_or(body).to_owned()
 }
 
@@ -1489,10 +1491,14 @@ fn network_payload(options: &BTreeMap<String, Value>, config: &Value) -> Value {
             .filter(|value| !value.ends_with(":0"))
             .unwrap_or_default()
     };
+    let host = crate::windows::query_physical_network();
     json!({
         "tunIp": options.get("tunIp").and_then(Value::as_str).unwrap_or(""),
         "gateway": options.get("gateway").and_then(Value::as_str).unwrap_or(""),
         "httpProxy": proxy("http-proxy"), "socksProxy": proxy("socks-proxy"),
+        "physicalInterface": host.physical_interface,
+        "physicalGateway": host.physical_gateway,
+        "hostDns": host.host_dns,
     })
 }
 

@@ -295,6 +295,59 @@ namespace ppp {
                     return NULLPTR != r;
                 }
 
+                void VEthernetLocalProxySwitcher::RecordClosedConnection(LocalProxyConnectionInfo info) noexcept {
+                    static constexpr std::size_t kMaxRecentClosed = 32;
+                    static constexpr uint64_t kRecentClosedRetentionMs = 60000;
+                    const uint64_t now = ppp::threading::Executors::GetTickCount();
+                    SynchronizedObjectScope scope(syncobj_);
+                    while (!recent_closed_.empty() &&
+                           now > recent_closed_.front().closed_ms &&
+                           (now - recent_closed_.front().closed_ms) > kRecentClosedRetentionMs) {
+                        recent_closed_.pop_front();
+                    }
+                    if (recent_closed_.size() >= kMaxRecentClosed) {
+                        recent_closed_.pop_front();
+                    }
+                    recent_closed_.emplace_back(std::move(info));
+                }
+
+                void VEthernetLocalProxySwitcher::SnapshotConnections(std::vector<LocalProxyConnectionInfo>& out, std::size_t max_entries) noexcept {
+                    static constexpr uint64_t kRecentClosedRetentionMs = 60000;
+                    const uint64_t now = ppp::threading::Executors::GetTickCount();
+                    std::vector<VEthernetLocalProxyConnectionPtr> active;
+                    std::vector<LocalProxyConnectionInfo> closed;
+                    {
+                        SynchronizedObjectScope scope(syncobj_);
+                        active.reserve(connections_.size());
+                        for (const auto& kv : connections_) {
+                            if (NULLPTR != kv.second) {
+                                active.push_back(kv.second);
+                            }
+                        }
+                        while (!recent_closed_.empty() &&
+                               now > recent_closed_.front().closed_ms &&
+                               (now - recent_closed_.front().closed_ms) > kRecentClosedRetentionMs) {
+                            recent_closed_.pop_front();
+                        }
+                        closed.assign(recent_closed_.begin(), recent_closed_.end());
+                    }
+                    for (const auto& conn : active) {
+                        if (out.size() >= max_entries) {
+                            return;
+                        }
+                        LocalProxyConnectionInfo info;
+                        if (conn->SnapshotInfo(info)) {
+                            out.emplace_back(std::move(info));
+                        }
+                    }
+                    for (auto it = closed.rbegin(); it != closed.rend(); ++it) {
+                        if (out.size() >= max_entries) {
+                            return;
+                        }
+                        out.emplace_back(std::move(*it));
+                    }
+                }
+
                 /**
                  * @brief Assigns a native descriptor to an asio socket, taking ownership on success.
                  */

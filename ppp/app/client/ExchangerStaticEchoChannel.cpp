@@ -80,7 +80,9 @@ namespace ppp {
                     std::shared_ptr<ExchangerStaticEchoDetail::StaticEchoDatagarmSocket>& r = owner.static_echo_.static_echo_sockets_[i];
                     std::shared_ptr<ExchangerStaticEchoDetail::StaticEchoDatagarmSocket> socket = std::move(r);
 
-                    Socket::Closesocket(socket);
+                    if (NULLPTR != socket) {
+                        Socket::Closesocket(socket);
+                    }
                 }
 
                 owner.static_echo_.static_echo_input_       = false;

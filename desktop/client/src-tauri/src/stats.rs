@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -23,6 +24,52 @@ struct StatsRecord {
     runtime: RuntimeRecord,
     #[serde(default)]
     tcp_stack: Option<TcpStackRecord>,
+    #[serde(default)]
+    connections: Option<Vec<ConnectionRecord>>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct ConnectionRecord {
+    id: u64,
+    #[serde(default)]
+    protocol: String,
+    #[serde(default)]
+    target: String,
+    #[serde(default)]
+    policy: String,
+    #[serde(default)]
+    proxy_type: String,
+    #[serde(default)]
+    local_port: u16,
+    #[serde(default)]
+    rx_bytes: u64,
+    #[serde(default)]
+    tx_bytes: u64,
+    #[serde(default)]
+    started_ms: u64,
+    #[serde(default)]
+    connect_ms: u32,
+    #[serde(default)]
+    closed: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionView {
+    pub id: String,
+    pub process: String,
+    pub target: String,
+    pub protocol: String,
+    pub policy: String,
+    pub proxy_type: String,
+    pub rtt_ms: Option<u32>,
+    pub down_bps: f64,
+    pub up_bps: f64,
+    pub total_bytes: u64,
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+    pub started_at: u64,
+    pub status: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -172,12 +219,16 @@ pub struct StatsView {
     pub tcp_stack: String,
     pub last_error: RuntimeError,
     pub multipath: Option<MultipathView>,
+    pub has_flow_telemetry: bool,
+    pub connections: Vec<ConnectionView>,
 }
 
 #[derive(Default)]
 pub struct StatsSampler {
     previous: Option<StatsRecord>,
     current: Option<StatsView>,
+    previous_connections: HashMap<u64, (u64, u64, u64)>,
+    process_cache: HashMap<u64, String>,
 }
 
 impl StatsSampler {
@@ -213,8 +264,105 @@ impl StatsSampler {
                 })
             })
             .unwrap_or((0.0, 0.0));
+        let sampled_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let has_flow_telemetry = record.connections.is_some();
+        let connections = if let Some(raw_connections) = &record.connections {
+            let need_lookup = raw_connections
+                .iter()
+                .any(|item| !item.closed && item.local_port > 0 && !self.process_cache.contains_key(&item.id));
+            let port_processes = if need_lookup {
+                crate::windows::lookup_tcp_processes()
+            } else {
+                HashMap::new()
+            };
+            let mut next_prev = HashMap::with_capacity(raw_connections.len());
+            let mut next_cache = HashMap::with_capacity(raw_connections.len());
+            let mut views = Vec::with_capacity(raw_connections.len());
+            for item in raw_connections {
+                let process = self
+                    .process_cache
+                    .get(&item.id)
+                    .cloned()
+                    .or_else(|| {
+                        if item.local_port > 0 {
+                            port_processes.get(&item.local_port).cloned()
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_else(|| {
+                        if !item.proxy_type.is_empty() {
+                            format!("{}-client", item.proxy_type)
+                        } else {
+                            "unknown".to_owned()
+                        }
+                    });
+                if !process.ends_with("-client") && process != "unknown" {
+                    next_cache.insert(item.id, process.clone());
+                }
+                let (down_bps, up_bps) = if item.closed {
+                    (0.0, 0.0)
+                } else {
+                    self.previous_connections
+                        .get(&item.id)
+                        .and_then(|&(prev_ms, prev_rx, prev_tx)| {
+                            let elapsed = record.monotonic_ms.checked_sub(prev_ms)?;
+                            if elapsed == 0 {
+                                return None;
+                            }
+                            let drx = item.rx_bytes.saturating_sub(prev_rx);
+                            let dtx = item.tx_bytes.saturating_sub(prev_tx);
+                            Some((
+                                drx as f64 * 1000.0 / elapsed as f64,
+                                dtx as f64 * 1000.0 / elapsed as f64,
+                            ))
+                        })
+                        .unwrap_or((0.0, 0.0))
+                };
+                next_prev.insert(item.id, (record.monotonic_ms, item.rx_bytes, item.tx_bytes));
+                let age_ms = record.monotonic_ms.saturating_sub(item.started_ms);
+                views.push(ConnectionView {
+                    id: format!("flow-{}", item.id),
+                    process,
+                    target: item.target.clone(),
+                    protocol: if item.protocol.is_empty() {
+                        "TCP".to_owned()
+                    } else {
+                        item.protocol.clone()
+                    },
+                    policy: if item.policy.is_empty() {
+                        "Proxy".to_owned()
+                    } else {
+                        item.policy.clone()
+                    },
+                    proxy_type: item.proxy_type.clone(),
+                    rtt_ms: (item.connect_ms > 0).then_some(item.connect_ms),
+                    down_bps,
+                    up_bps,
+                    total_bytes: item.rx_bytes.saturating_add(item.tx_bytes),
+                    rx_bytes: item.rx_bytes,
+                    tx_bytes: item.tx_bytes,
+                    started_at: sampled_at.saturating_sub(age_ms),
+                    status: if item.closed {
+                        "closed".to_owned()
+                    } else {
+                        "active".to_owned()
+                    },
+                });
+            }
+            self.previous_connections = next_prev;
+            self.process_cache = next_cache;
+            views
+        } else {
+            self.previous_connections.clear();
+            self.process_cache.clear();
+            Vec::new()
+        };
         let view = StatsView {
-            sampled_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
+            sampled_at,
             rx_rate_mbps,
             tx_rate_mbps,
             rx_bytes: record.rx_bytes,
@@ -235,6 +383,8 @@ impl StatsSampler {
             tcp_stack: record.tcp_stack.as_ref().map(|stack| stack.active.clone()).unwrap_or_default(),
             last_error: record.runtime.last_error.clone(),
             multipath: record.runtime.multipath.clone(),
+            has_flow_telemetry,
+            connections,
         };
         self.previous = Some(record);
         self.current = Some(view.clone());

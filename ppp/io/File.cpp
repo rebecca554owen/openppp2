@@ -84,6 +84,11 @@ namespace ppp {
             }
 
             if (ec) {
+                if (ec == boost::system::errc::no_such_file_or_directory ||
+                    ec == boost::system::errc::not_a_directory) {
+                    return false;
+                }
+
                 ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::FileStatFailed);
                 return false;
             }

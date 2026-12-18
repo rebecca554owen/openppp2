@@ -11,9 +11,13 @@ use std::time::Duration;
 fn parses_all_supported_subscription_server_forms() {
     let cases = [
         ("ppp://example.com:20000/", "example.com", 20000),
+        ("tcp://example.com:20000/", "example.com", 20000),
         ("ppp://127.0.0.1:443/", "127.0.0.1", 443),
         ("ppp://ws/ws.example.com:80/", "ws.example.com", 80),
         ("ppp://wss/wss.example.com:443/path", "wss.example.com", 443),
+        ("ws://ws.example.com/tun", "ws.example.com", 80),
+        ("wss://wss.example.com:62545/tun", "wss.example.com", 62545),
+        ("wss://wss.example.com/tun", "wss.example.com", 443),
         ("ppp://[::1]:20000/", "::1", 20000),
     ];
     for (server, host, port) in cases {
