@@ -813,6 +813,28 @@ struct vmux_net_test_access {
         });
     }
 
+    static std::size_t CollectAgedGapRetries(vmux_net& mux, std::uint64_t now) {
+        return RunOnStrand(mux, [&]() {
+            mux.collect_stalled_link_retries(now);
+            return mux.rtx_pending_.size();
+        });
+    }
+
+    static std::size_t DrainAgedGapRetries(vmux_net& mux, std::uint64_t now) {
+        return RunOnStrand(mux, [&]() {
+            mux.retransmit_pending(now);
+            return mux.rtx_pending_.size();
+        });
+    }
+
+    static bool IsAgedGapReplay(const WireFrame& frame, std::uint32_t cid, std::uint32_t dsn, int bytes) {
+        if (!frame.buffer || frame.length != bytes || bytes <= static_cast<int>(sizeof(vmux_net::vmux_hdr))) return false;
+        const auto* h = reinterpret_cast<const vmux_net::vmux_hdr*>(frame.buffer.get());
+        return h->cmd == vmux_net::cmd_push && ntohl(h->connection_id) == cid && ntohl(h->seq) == dsn &&
+            std::all_of(frame.buffer.get() + sizeof(*h), frame.buffer.get() + frame.length,
+                [](std::uint8_t byte) { return byte == 0; });
+    }
+
     static void InjectAck(vmux_net& mux, std::uint32_t cid, std::uint32_t start, std::uint32_t end, std::uint64_t now) {
         RunOnStrandVoid(mux, [&]() {
             ppp::app::mux::MuxAckBlock block;
@@ -2175,6 +2197,72 @@ public:
     }
 };
 
+void TestAgedGapQueuesAndRepairsExactlyOnce() {
+    using Access = vmux::vmux_net_test_access;
+    const auto run = [](bool late_ack, bool blocked_survivor) {
+        auto mux = MakeMux();
+        Access::ConfigureFlowV2(*mux, 65536, 1000);
+        Access::EnableFlowReliability(*mux); // fast retransmit and PTO remain off
+        mux->set_multipath_scheduler_policy(true, false);
+        const auto attach = [&](std::uint16_t id, const char* label) {
+            auto transport = std::make_shared<SchedulerTestTransport>();
+            auto wire = std::make_shared<CaptureTransmission>(
+                mux->get_context(), mux->get_strand(), mux->AppConfiguration);
+            transport->path_id = label;
+            transport->transmission = wire;
+            auto link = Access::AttachLabeledTransport(*mux, transport, id);
+            Require(!!link, "attach a healthy test carrier");
+            Access::OfferLink(*mux, link);
+            return std::make_pair(link, wire);
+        };
+        const auto [original, sent_on_original] = attach(1, "earliest");
+        const auto [survivor, sent_on_survivor] = attach(2, "other");
+        constexpr std::uint32_t cid = 7;
+        constexpr int bytes = 1024;
+        Require(Access::TrackSentFlow(*mux, cid, 1, bytes, 1000, original->id_),
+            "retain earliest PUSH on the first carrier");
+        Require(Access::TrackSentFlow(*mux, cid, 2, bytes, 1001, survivor->id_),
+            "retain later PUSH on the other carrier");
+        Access::InjectAck(*mux, cid, 2, 2, 1100); // ordinary later ACK observed before DSN 1
+        Require(Access::CollectAgedGapRetries(*mux, 1599) == 0, "no replay before the 500 ms observed gap age");
+        Require(Access::CollectAgedGapRetries(*mux, 1600) == 1, "one observed gap becomes eligible at its age threshold");
+        Require(Access::CollectAgedGapRetries(*mux, 1600) == 1, "an already pending request is not duplicated");
+
+        if (late_ack) {
+            Access::InjectAck(*mux, cid, 1, 1, 1601); // original already arrived before any repair is written
+            Require(Access::DrainAgedGapRetries(*mux, 1602) == 0 && Access::RtxSize(*mux) == 0,
+                "the delayed ACK cancels a queued repair and returns credit");
+            DrainContext(mux);
+            Require(sent_on_original->frames.empty() && sent_on_survivor->frames.empty(),
+                "no duplicate payload after ACK cancellation");
+            return;
+        }
+        if (blocked_survivor) {
+            Access::SetQueuedBytes(survivor, 16 * PPP_MUX_LINK_BYTE_HIGH_WATER);
+            Require(Access::DrainAgedGapRetries(*mux, 1601) == 1,
+                "aged repair stays pending while survivor byte credit is exhausted");
+            DrainContext(mux);
+            Require(sent_on_survivor->frames.empty(), "repair cannot bypass credit");
+            Access::SetQueuedBytes(survivor, 0);
+        }
+        Require(Access::DrainAgedGapRetries(*mux, 1602) == 0, "eligible retry drains synchronously into a carrier post");
+        DrainContext(mux);
+        Require(sent_on_original->frames.empty() && sent_on_survivor->frames.size() == 1 &&
+            Access::IsAgedGapReplay(sent_on_survivor->frames.front(), cid, 1, bytes),
+            "aged gap replays the original CID, DSN and bytes exactly once on the survivor");
+        Require(Access::RtxSize(*mux) == 1 && Access::LinkOutstanding(*mux, original->id_) == 0 &&
+            Access::LinkOutstanding(*mux, survivor->id_) == bytes,
+            "retry transfers one retained charge rather than duplicating it");
+        Require(Access::CollectAgedGapRetries(*mux, 2000) == 0, "observed-only gap repair is one-shot");
+        Access::InjectAck(*mux, cid, 1, 1, 2001);
+        Require(Access::RtxSize(*mux) == 0 && Access::LinkOutstanding(*mux, survivor->id_) == 0,
+            "repair ACK releases the single retained charge");
+    };
+    run(false, false);
+    run(false, true);
+    run(true, false);
+}
+
 void TestAcceleratedCarrierWriteCredit() {
     using Access = vmux::vmux_net_test_access;
     using ppp::transmissions::TransmissionWriteCredit;
@@ -3137,6 +3225,12 @@ void TestPathRuntimeStatsAggregateCarriersByStablePathId() {
 
 int main(int argc, char** argv) {
     try {
+        if (argc == 2 && std::strcmp(argv[1], "--aged-gap-retry") == 0) {
+            TestAgedGapQueuesAndRepairsExactlyOnce();
+            std::cout << "vmux_aged_gap_retry_test: ok" << std::endl;
+            return 0;
+        }
+
         if (argc == 2 && std::strcmp(argv[1], "--carrier-path-label") == 0) {
             TestAuthenticatedCarrierPathLabels();
             TestShortFrameUsesResidualCreditWithoutStarvingBulk();
@@ -3213,6 +3307,7 @@ int main(int argc, char** argv) {
         TestIntentCarrierRecoveryAndDuplicateDelivery();
 
         TestLinkExitReinjectsInflightFrames();
+        TestAgedGapQueuesAndRepairsExactlyOnce();
         TestRtxWindowHoldsFrameUntilAck();
         TestRtxWindowOnlyHardCapClosesCompatSession();
         TestRtxFlowWindowParksOnlyThatFlow();

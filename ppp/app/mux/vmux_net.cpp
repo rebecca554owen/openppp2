@@ -4523,8 +4523,12 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             // holes that a later ACK already observed, using a tighter bound
             // than the conservative carrier-wide stall gate below.
             const auto gap_threshold = std::max<uint64_t>(500, 2 * link->min_rtt_ms_);
+            std::vector<uint64_t> observed_gaps;
             rtx_.CollectExpired(now, gap_threshold, std::max<uint64_t>(gap_threshold, PPP_MUX_RELIABILITY_PTO_MAX),
-                PPP_MUX_RELIABILITY_RXT_BURST, rtx_pending_, link->id_, true);
+                PPP_MUX_RELIABILITY_RXT_BURST, observed_gaps, link->id_, true);
+            // Collection only returns keys. Mark each pending request just as
+            // PTO/stall/replay do, or the drain will discard it as spurious.
+            for (uint64_t key : observed_gaps) rtx_.QueueRetry(key, rtx_pending_, "aged_gap");
             if (!rtx_pending_.empty()) return;
             if (start == 0 || now - start < threshold) continue;
 
