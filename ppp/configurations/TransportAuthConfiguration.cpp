@@ -10,7 +10,15 @@
 #include <set>
 #include <utility>
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#if !defined(WIN32_LEAN_AND_MEAN)
+#define WIN32_LEAN_AND_MEAN
+#endif
+#if !defined(NOMINMAX)
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#else
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -208,9 +216,83 @@ namespace ppp {
             bool loaded = false;
 
 #if defined(_WIN32)
-            (void)path;
-            SetError(error,
-                "transport-auth secret-file loading is unsupported on Windows");
+            std::wstring wide_path;
+            if (!path.empty()) {
+                const int required = MultiByteToWideChar(
+                    CP_UTF8,
+                    MB_ERR_INVALID_CHARS,
+                    path.data(),
+                    static_cast<int>(path.size()),
+                    nullptr,
+                    0);
+                if (required > 0) {
+                    wide_path.resize(static_cast<std::size_t>(required));
+                    if (MultiByteToWideChar(
+                            CP_UTF8,
+                            MB_ERR_INVALID_CHARS,
+                            path.data(),
+                            static_cast<int>(path.size()),
+                            wide_path.data(),
+                            required) != required) {
+                        wide_path.clear();
+                    }
+                }
+            }
+            if (wide_path.empty()) {
+                SetError(error, "cannot open transport-auth secret-file");
+            }
+            else {
+                // FILE_FLAG_OPEN_REPARSE_POINT mirrors POSIX O_NOFOLLOW so
+                // symlinks/junctions are opened as reparse points and rejected below.
+                HANDLE handle = CreateFileW(
+                    wide_path.c_str(),
+                    GENERIC_READ,
+                    FILE_SHARE_READ,
+                    nullptr,
+                    OPEN_EXISTING,
+                    FILE_FLAG_OPEN_REPARSE_POINT | FILE_ATTRIBUTE_NORMAL,
+                    nullptr);
+                if (handle == INVALID_HANDLE_VALUE) {
+                    SetError(error, "cannot open transport-auth secret-file");
+                }
+                else {
+                    BY_HANDLE_FILE_INFORMATION info{};
+                    if (GetFileType(handle) != FILE_TYPE_DISK ||
+                        !GetFileInformationByHandle(handle, &info) ||
+                        (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
+                        SetError(error, "transport-auth secret-file must be a regular file");
+                    }
+                    else if (info.nFileSizeHigh != 0 ||
+                             info.nFileSizeLow != static_cast<DWORD>(TransportAuthSecret::Size * 2)) {
+                        SetError(error, "transport-auth secret-file must contain exactly 64 bytes");
+                    }
+                    else {
+                        while (encoded_size < sizeof(encoded)) {
+                            DWORD count = 0;
+                            const BOOL ok = ReadFile(
+                                handle,
+                                encoded + encoded_size,
+                                static_cast<DWORD>(sizeof(encoded) - encoded_size),
+                                &count,
+                                nullptr);
+                            if (!ok) {
+                                loaded = false;
+                                break;
+                            }
+                            if (count > 0) {
+                                encoded_size += static_cast<std::size_t>(count);
+                                continue;
+                            }
+                            loaded = encoded_size == TransportAuthSecret::Size * 2;
+                            break;
+                        }
+                        if (!loaded) {
+                            SetError(error, "cannot read complete transport-auth secret-file");
+                        }
+                    }
+                    CloseHandle(handle);
+                }
+            }
 #else
             int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
             if (fd < 0) {
