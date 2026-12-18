@@ -96,6 +96,14 @@ jobs:
           echo "tag_sha=${tag_sha}" >> "$GITHUB_OUTPUT"
           echo "Releasing ${RELEASE_TAG} at ${tag_sha}"
 
+      - name: Prepare the reviewed release description
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 tools/prepare_reviewed_release_notes.py "$RELEASE_TAG" reviewed-release-body.md
+
       - name: Require successful CI for the release revision
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -343,7 +351,7 @@ jobs:
           name: ${{ inputs.title }}
           prerelease: ${{ inputs.prerelease }}
           draft: true
-          body: ASan archives are diagnostic builds for debugging and sanitizer analysis. They are not production binaries; use the matching non-ASan platform archive for normal use.
+          body_path: reviewed-release-body.md
           files: release-assets/*
           generate_release_notes: true
           fail_on_unmatched_files: true

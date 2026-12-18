@@ -129,6 +129,15 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("tools/verify_windows_slint_release.py", step)
         self.assertEqual(self.workflow.count("git merge-base --is-ancestor"), 2)
 
+    def test_reviewed_notes_precede_upload_without_changing_release_asset_contract(self):
+        self.assertIn("tools/prepare_reviewed_release_notes.py", self.workflow)
+        self.assertIn("body_path: reviewed-release-body.md", self.workflow)
+        self.assertIn("generate_release_notes: true", self.workflow)
+        self.assertIn("ASan archives are diagnostic builds", self.workflow)
+        self.assertIn("exactly 34 assets", self.workflow)
+        self.assertLess(self.workflow.index("Prepare the reviewed release description"),
+                        self.workflow.index("Create draft release and upload verified assets"))
+
     def test_asan_archives_are_retained_and_labeled_diagnostic(self):
         self.assertIn("-name '*.zip'", self.workflow)
         self.assertIn("ASan archives are diagnostic builds", self.workflow)

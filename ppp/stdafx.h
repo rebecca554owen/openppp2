@@ -265,7 +265,7 @@
 #endif
 
 #ifndef PPP_APPLICATION_VERSION
-#define PPP_APPLICATION_VERSION ("2.1.10.2") /* 2.1.10.2 */
+#define PPP_APPLICATION_VERSION ("2.1.10.4") /* 2.1.10.4 */
 #endif
 
 #ifndef PPP_APPLICATION_NAME
