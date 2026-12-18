@@ -13,12 +13,13 @@
     "withGlobalTauri": true,
     "windows": [{
       "title": "OpenPPP2 Client",
-      "width": 1120,
-      "height": 760,
+      "width": 1280,
+      "height": 820,
       "minWidth": 720,
       "minHeight": 540,
       "resizable": true,
-      "center": true
+      "center": true,
+      "decorations": false
     }],
     "security": { "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data:; style-src 'self' 'unsafe-inline'" }
   },

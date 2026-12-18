@@ -4,14 +4,27 @@
   import { downloadText } from '../lib/security.js'
   import ManualNodeDialog from '../lib/components/ManualNodeDialog.svelte'
   import NodeTable from '../lib/components/NodeTable.svelte'
+  import Subscription from './Subscription.svelte'
   export let state
   export let runtime
-  let query = ''
+  export let searchQuery = ''
+  export let activeRoute = 'nodes'
+  let query = searchQuery
+  let externalSearch = searchQuery
   let sort = 'latency'
   let editorOpen = false
   let editorNode = null
   let message = ''
   let source='all', favoritesOnly=false, busy=false
+  $: if (searchQuery !== externalSearch) {
+    externalSearch = searchQuery
+    query = searchQuery
+  }
+  $: view = activeRoute === 'subscription' ? 'subscription' : 'nodes'
+  function selectView(next) {
+    if(next === view) return
+    runtime.navigate(next === 'subscription' ? 'subscription' : 'nodes')
+  }
   $: nodes=state.subscription.nodes
   $: filtering=!!query.trim() || source !== 'all' || favoritesOnly
   $: filtered = nodes
@@ -44,7 +57,11 @@
 
 <div class="page">
   <div class="page-heading"><div><h1>{$t('Nodes','节点')}</h1><p class="page-lead">{$t('Find a server by name, source or address. Connecting switches the current session.','按名称、来源或地址查找服务器。连接其他节点会切换当前会话。')}</p></div><button class="primary-button action" on:click={() => openEditor()}><Plus size={15}/>{$t('Add node','添加节点')}</button></div>
-  <section class="card">
+  <div class="segmented compact section-switch" role="tablist" aria-label={$t('Node sections','节点分区')}>
+    <button role="tab" aria-selected={view === 'nodes'} class:active={view === 'nodes'} on:click={() => selectView('nodes')}>{$t('Node list','节点列表')}</button>
+    <button role="tab" aria-selected={view === 'subscription'} class:active={view === 'subscription'} on:click={() => selectView('subscription')}>{$t('Subscriptions','订阅来源')}</button>
+  </div>
+  <section class="card" hidden={view !== 'nodes'}>
     <div class="card-head"><h2>{$t('Node library','节点列表')}</h2><span class="subtle" role="status">{filtered.length} / {nodes.length} {$t('shown','个可见')}</span></div>
     <div class="toolbar-area">
       <label class="search"><Search size={14} /><input bind:value={query} placeholder={$t('Search nodes','搜索节点')} aria-label={$t('Search nodes','搜索节点')} /></label>
@@ -70,13 +87,20 @@
 
 {#if editorOpen}<ManualNodeDialog node={editorNode} onClose={() => (editorOpen = false)} onSave={saveNode} />{/if}
 
+<!-- Keep Subscription mounted so drafts and notices survive section switches. -->
+<div class="section-content" hidden={view !== 'subscription'}><Subscription {state} {runtime} /></div>
+
 <style>
   .toolbar-area,.library-tools { padding:12px 16px; display:flex; flex-wrap:wrap; gap:8px; border-bottom:1px solid var(--border); }
-  .search { min-width: 180px; max-width: 420px; flex: 1; height: 34px; display: flex; align-items: center; gap: 8px; border: 1px solid var(--border-strong); border-radius: 7px; padding: 0 10px; background: var(--surface); color: var(--text-3); }
+  .section-switch { max-width: 320px; }
+  .section-content { min-width: 0; }
+  .section-content[hidden] { display: none; }
+  .search { min-width: 180px; max-width: 420px; flex: 1; height: 34px; display: flex; align-items: center; gap: 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 0 10px; background: var(--surface); color: var(--text-3); transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
   .file-button { position:relative; cursor:pointer; } .file-button input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; } .active { color:var(--accent); }
   .search input { min-width: 0; flex: 1; border: 0; outline: 0; background: transparent; color: var(--text); }
+  .search input:focus-visible { box-shadow: none; }
   .select-input { width: 112px; padding-top: 0; padding-bottom: 0; }
-  .search:focus-within,.file-button:focus-within { outline:2px solid var(--accent); outline-offset:2px; }
+  .search:focus-within,.file-button:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); color: var(--text); }
   .status-line { padding:8px 16px; color:var(--text-2); overflow-wrap:anywhere; }
   @media(max-width:600px) { .search { min-width:100%; max-width:none; } .select-input { flex:1; } }
 </style>

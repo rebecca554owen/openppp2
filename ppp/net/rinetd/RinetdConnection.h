@@ -91,6 +91,12 @@ namespace ppp {
                 /** @brief Returns a shared reference to this object. */
                 std::shared_ptr<RinetdConnection>                                       GetReference()     noexcept { return shared_from_this(); }
 
+                /** @brief Returns cumulative bytes received from remote socket (downlink). */
+                uint64_t                                                                GetRxBytes()       const noexcept { return rx_bytes_.load(std::memory_order_relaxed); }
+
+                /** @brief Returns cumulative bytes sent to remote socket (uplink). */
+                uint64_t                                                                GetTxBytes()       const noexcept { return tx_bytes_.load(std::memory_order_relaxed); }
+
                 /** @brief Returns whether sockets are connected and not disposed. */
                 bool                                                                    IsLinked()         noexcept { return !disposed_ && connected_; }
 
@@ -156,6 +162,8 @@ namespace ppp {
                 std::shared_ptr<boost::asio::ip::tcp::socket>                           remote_socket_;
                 std::shared_ptr<Byte>                                                   local_buffer_;
                 std::shared_ptr<Byte>                                                   remote_buffer_;
+                std::atomic<uint64_t>                                                   rx_bytes_{0};
+                std::atomic<uint64_t>                                                   tx_bytes_{0};
                 std::shared_ptr<ppp::configurations::AppConfiguration>                  configuration_;
             };
         }

@@ -9,8 +9,11 @@
   import { PRESETS, applyOptions, readOptions, optionErrors } from '../lib/routingPresets.js'
   import { sessionKey, pendingReconnect, markPending } from '../lib/pendingReconnect.js'
   import QuickRouting from '../lib/components/QuickRouting.svelte'
+  import Dns from './Dns.svelte'
   export let state
   export let runtime
+  export let searchQuery = ''
+  export let activeRoute = 'routing'
 
   const actionNames={ direct:['Direct','直连'], proxy:['Proxy','代理'], reject:['Reject','拒绝'] }
   const typeNames={ suffix:['Domain suffix','域名后缀'], exact:['Exact domain','完整域名'], subdomain:['Subdomains','子域名'], keyword:['Keyword','关键词'], regexp:['Regex','正则'], cidr:['IPv4 range','IPv4 网段'], set:['Rule set','规则集'] }
@@ -22,13 +25,24 @@
   let info={ enabled:false, policyDir:'', kernelSupported:null, kernelError:'' }
   let saved={ policy:null, rules:'' }
   let policy=null, model=parseRules(''), view='list', textDraft='', rawPolicy=''
-  let filter='all', query='', adding=false, draft={ type:'suffix', value:'', action:'direct' }
+  let filter='all', adding=false, draft={ type:'suffix', value:'', action:'direct' }
+  let externalSearch = searchQuery, query = searchQuery
   // Quick options: a draft is kept only while it cannot be applied yet (a geo list without a source).
   let quickDraft=null, onboard={ ...PRESETS['proxy-all'], geositeSource:'', geoipSource:'' }
   let target='', network='tcp', port='', explanation=null
   let diagnostics=[], checkResult=null, migration=null, status=null, statusError=''
+  let dnsReloadKey=0
   $: session=sessionKey(state.connection)
   $: needsReconnect=session !== null && $pendingReconnect.routing === session
+  $: section = activeRoute === 'dns' ? 'dns' : 'routing'
+  $: if (searchQuery !== externalSearch) {
+    externalSearch = searchQuery
+    query = searchQuery
+  }
+  function selectView(next) {
+    if(next === section) return
+    runtime.navigate(next === 'dns' ? 'dns' : 'routing')
+  }
 
   onMount(load)
   let activePage=true
@@ -83,6 +97,7 @@
       // leaving connections silently on the legacy routing.
       if(first && !info.enabled) info={ ...info, enabled:await runtime.policySetEnabled(true) }
       if(info.enabled) markPending('routing',savedSession)
+      dnsReloadKey += 1
       message=info.enabled ? $t('Saved; applies on next connection','已保存，下次连接生效') : $t('Saved, but the policy is off','已保存，但策略未启用')
       return info.enabled ? savedSession : null
     })
@@ -93,7 +108,7 @@
   }
   async function saveAndReconnect() {
     const savedSession=await save()
-    if(activePage && savedSession != null && savedSession === sessionKey(state.connection)) await reconnect()
+    if(activePage && section === 'routing' && savedSession != null && savedSession === sessionKey(state.connection)) await reconnect()
   }
   // Adds a rule for the tested target: a domain suffix (without a leading www.) or a /32.
   function ruleForTarget(action) {
@@ -111,6 +126,7 @@
       const enabled=await runtime.policySetEnabled(wanted)
       if(enabled !== info.enabled) markPending('routing',changedSession)
       info={ ...info, enabled }
+      dnsReloadKey += 1
     })
   }
   async function toggleEnabled(event) {
@@ -181,6 +197,11 @@
 </script>
 
 <div class="page">
+  <div class="segmented compact section-switch" role="tablist" aria-label={$t('Routing sections','分流分区')}>
+    <button role="tab" aria-selected={section === 'routing'} class:active={section === 'routing'} on:click={() => selectView('routing')}>{$t('Routing rules','分流规则')}</button>
+    <button role="tab" aria-selected={section === 'dns'} class:active={section === 'dns'} on:click={() => selectView('dns')}>{$t('DNS','DNS 解析')}</button>
+  </div>
+  <div class="section-content" class:hidden-section={section !== 'routing'}>
   <div class="page-heading">
     <div><h1>{$t('Routing','分流')}</h1><p class="page-lead">{$t('Decides which traffic goes direct, through the tunnel, or is refused. Changes apply on the next connection.','决定哪些流量直连、经隧道或被拒绝。修改在下次连接时生效。')}</p></div>
   </div>
@@ -379,10 +400,17 @@ set:geoip-cn              # rule set declared below
 
   {#if diagnostics.length}<section class="card" aria-live="polite"><div class="card-head"><h2>{$t('Diagnostics','诊断')}</h2></div><ul class="card-body diagnostics">{#each diagnostics as item}<li class:warning={item.severity === 'warning'}><code>{item.code}</code> {item.message}{#if item.source}<span class="subtle"> — {item.source}{item.line ? `:${item.line}` : ''}</span>{/if}</li>{/each}</ul></section>
   {:else if checkResult?.exitCode === 0}<p class="ok-line">{$t('Check passed','检查通过')} · {$t('rules','规则')} {checkResult.report.rule_count ?? '—'}</p>{/if}
+  </div>
+
+  <!-- Keep DNS mounted so its policy/network draft survives a section switch. -->
+  <div class="section-content" class:hidden-section={section !== 'dns'}><Dns {state} {runtime} reloadKey={dnsReloadKey} /></div>
 </div>
 
 <style>
   .page { gap:16px; }
+  .section-switch { max-width: 320px; }
+  .section-content { min-width: 0; display:grid; gap:16px; }
+  .section-content.hidden-section { display: none; }
   .stack { display:grid; gap:14px; } .stack > p { margin:0; }
   .label { font-size:12px; color:var(--text-2); }
   .count { font-weight:400; margin-left:4px; }
@@ -395,14 +423,15 @@ set:geoip-cn              # rule set declared below
   .filters { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; padding:12px 18px 0; }
   .search { position:relative; display:flex; align-items:center; flex:0 1 240px; color:var(--text-3); } .search :global(svg) { position:absolute; left:10px; } .search input { padding-left:32px; }
   .priority { margin:10px 18px 4px; font-size:12px; line-height:1.5; }
-  .add-form { display:flex; flex-wrap:wrap; gap:12px; align-items:end; margin:10px 18px; padding:14px; border-radius:10px; background:var(--surface); border:1px solid var(--border); }
+  .add-form { display:flex; flex-wrap:wrap; gap:12px; align-items:end; margin:10px 18px; padding:14px; border-radius:var(--radius); background:var(--surface); border:1px solid var(--border); }
   .add-form .field { flex:0 1 150px; } .add-form .grow { flex:1 1 240px; } .form-actions { display:flex; gap:6px; align-items:center; } .full { flex-basis:100%; padding:0; }
   .invalid { border-color:var(--reject); }
-  .rule-row { display:grid; grid-template-columns:110px minmax(140px,1fr) 72px 40px 32px; gap:12px; align-items:center; min-width:460px; padding:8px 18px; border-bottom:1px solid var(--border); }
+  .rule-row { display:grid; grid-template-columns:110px minmax(140px,1fr) 72px 40px 32px; gap:12px; align-items:center; min-width:460px; padding:8px 18px; border-bottom:1px solid var(--border); transition: background-color var(--dur-fast) var(--ease-out); }
+  .rule-row:hover { background:var(--surface-hover); }
   .rule-row.off .value, .rule-row.off .badge { opacity:.5; }
   .rule-row .badge { justify-self:start; }
   .value { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .default-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:14px 18px; background:var(--surface); border-radius:0 0 12px 12px; }
+  .default-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:14px 18px; background:var(--surface); border-radius:0 0 var(--radius) var(--radius); }
   .rules-text { min-height:320px; }
   .syntax { font-size:12px; color:var(--text-2); overflow:auto; }
   details > summary { cursor:pointer; color:var(--text-2); list-style-position:inside; }

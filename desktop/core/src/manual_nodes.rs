@@ -59,13 +59,15 @@ pub fn upsert_manual_node(
         .get("client")
         .and_then(Value::as_object)
         .ok_or(ManualNodeError::InvalidServer)?;
-    let server = client
-        .get("server")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or(ManualNodeError::InvalidServer)?;
-    let parsed = Url::parse(server).map_err(|_| ManualNodeError::InvalidServer)?;
+    let server = crate::config::normalize_kernel_server_uri(
+        client
+            .get("server")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or(ManualNodeError::InvalidServer)?,
+    );
+    let parsed = Url::parse(&server).map_err(|_| ManualNodeError::InvalidServer)?;
     if !matches!(parsed.scheme(), "ppp" | "tcp" | "ws" | "wss") || parsed.host_str().is_none() {
         return Err(ManualNodeError::InvalidServer);
     }
@@ -99,17 +101,29 @@ pub fn upsert_manual_node(
         }
         None => (next_manual_id(nodes), None),
     };
+    let key_value = Value::Object(key.clone());
+    let websocket_value = root.get("websocket").cloned();
+    let bandwidth_value = client.get("bandwidth").cloned();
+    let mut normalized_client = client.clone();
+    normalized_client.insert("server".into(), Value::String(server.clone()));
+    let mut normalized_config = input.config;
+    if let Some(cfg_client) = normalized_config
+        .get_mut("client")
+        .and_then(Value::as_object_mut)
+    {
+        cfg_client.insert("server".into(), Value::String(server.clone()));
+    }
     let node = SubscriptionNode {
         id,
         name: name.into(),
         subtitle: input.subtitle.trim().into(),
-        server: Some(server.into()),
-        key: Some(Value::Object(key.clone())),
-        websocket: root.get("websocket").cloned(),
-        client: Some(Value::Object(client.clone())),
-        bandwidth: client.get("bandwidth").cloned(),
+        server: Some(server),
+        key: Some(key_value),
+        websocket: websocket_value,
+        client: Some(Value::Object(normalized_client)),
+        bandwidth: bandwidth_value,
         options: input.options.is_object().then_some(input.options),
-        config: Some(input.config),
+        config: Some(normalized_config),
     };
     if let Some(index) = index {
         nodes[index] = node.clone();

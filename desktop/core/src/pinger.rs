@@ -27,20 +27,29 @@ pub enum ProbeError {
 }
 
 pub fn parse_probe_endpoint(server: &str) -> Result<ProbeEndpoint, ProbeError> {
-    let parsed = if let Some(body) = server.strip_prefix("ppp://") {
-        let body = body.strip_prefix("ws/").or_else(|| body.strip_prefix("wss/")).unwrap_or(body);
-        Url::parse(&format!("ppp://{body}"))?
-    } else {
-        Url::parse(server)?
+    let normalized = crate::config::normalize_kernel_server_uri(server);
+    let parsed = Url::parse(&normalized).map_err(|err| {
+        if !normalized.contains("://") {
+            ProbeError::InvalidScheme
+        } else {
+            ProbeError::InvalidUrl(err)
+        }
+    })?;
+    let default_port = match parsed.scheme() {
+        "ppp" | "tcp" => None,
+        "ws" => Some(80),
+        "wss" => Some(443),
+        _ => return Err(ProbeError::InvalidScheme),
     };
-    if !matches!(parsed.scheme(), "ppp" | "ws" | "wss" | "tcp") {
-        return Err(ProbeError::InvalidScheme);
-    }
     let host = parsed
         .host_str()
         .filter(|host| !host.is_empty())
         .ok_or(ProbeError::MissingEndpoint)?;
-    let port = parsed.port_or_known_default().filter(|port| *port != 0).ok_or(ProbeError::MissingEndpoint)?;
+    let port = parsed
+        .port()
+        .or(default_port)
+        .filter(|port| *port != 0)
+        .ok_or(ProbeError::MissingEndpoint)?;
     Ok(ProbeEndpoint {
         host: host
             .strip_prefix('[')

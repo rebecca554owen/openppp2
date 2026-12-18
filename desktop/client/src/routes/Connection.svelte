@@ -1,21 +1,101 @@
 <script>
-  import ConnectionHero from '../lib/components/ConnectionHero.svelte'
-  import StatsPanel from '../lib/components/StatsPanel.svelte'
-  import NodeTable from '../lib/components/NodeTable.svelte'
+  import ConnectionTable from '../lib/components/ConnectionTable.svelte'
+  import SparklineStrip from '../lib/components/SparklineStrip.svelte'
+  import TunnelSidebar from '../lib/components/TunnelSidebar.svelte'
   import { t } from '../lib/i18n.js'
+  import { sessionKey, pendingReconnect } from '../lib/pendingReconnect.js'
+
   export let state
   export let runtime
-  $: favorites=state.subscription.nodes.filter((node) => node.favorite).slice(0,4)
-  $: maximum=Math.max(1,...(state.history || []).flatMap((point) => [point.rx,point.tx]))
-  $: historyStart=(state.history?.at(-1)?.time || Date.now())-60_000
-  $: line=(key) => (state.history || []).map((point) => `${Math.max(0,point.time-historyStart)*600/60_000},${95-point[key]*85/maximum}`).join(' ')
+  export let initialized
+  export let monitor
+  export let searchQuery
+  export let onSimulate
+
+  let applying = false
+  let error = ''
+  $: session = sessionKey(state?.connection || {})
+  $: pending = session !== null && ($pendingReconnect.routing === session || $pendingReconnect.dns === session)
+
+  async function applySaved() {
+    if (applying || !pending || state.connection.status !== 'connected' || !state.connection.currentNodeId) return
+    applying = true
+    error = ''
+    try { await runtime.switchNode(state.connection.currentNodeId) } catch (cause) { error = String(cause) } finally { applying = false }
+  }
 </script>
-<div class="page">
-  <div class="page-heading"><h1>{$t('Connection','连接')}</h1></div>
-  <ConnectionHero {state} {runtime}/>
-  {#if state.connection.statsAvailable}<StatsPanel stats={state.stats} stale={state.connection.statsStale}/>{/if}
-  <section class="band"><div class="section-heading"><h2>{$t('Traffic','流量')}</h2><span>{$t('Last 60 seconds','最近 60 秒')}</span></div><svg viewBox="0 0 600 100" preserveAspectRatio="none" role="img" aria-label={$t('Download and upload traffic','下载及上传流量')}><line x1="0" x2="600" y1="95" y2="95" stroke="var(--border)"/><polyline points={line('rx')} fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/><polyline points={line('tx')} fill="none" stroke="var(--green)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>{#if !state.history?.length}<span class="subtle">{$t('No traffic samples','暂无流量样本')}</span>{/if}</section>
-  <section class="band"><div class="section-heading"><h2>{$t('Recent events','最近事件')}</h2><button class="inline-link" on:click={() => runtime.navigate('logs')}>{$t('All logs','全部日志')}</button></div>{#each state.events.slice(-3).reverse() as event}<div class="event-row"><time>{event.time}</time><span class:error-line={event.severity === 'error'}>{event.message}</span></div>{:else}<div class="empty">{$t('No events','暂无事件')}</div>{/each}</section>
-  <section class="band"><div class="section-heading"><h2>{$t('Favorites','收藏节点')}</h2><button class="inline-link" on:click={() => runtime.navigate('nodes')}>{$t('All nodes','全部节点')}</button></div><NodeTable nodes={favorites} currentNodeId={state.connection.currentNodeId} {runtime}/></section>
-</div>
-<style>svg { display:block; width:100%; height:110px; margin:12px 0; } .event-row { display:grid; grid-template-columns:72px minmax(0,1fr); gap:14px; padding:8px 0; font-size:12px; } time { color:var(--text-3); } .event-row span { overflow-wrap:anywhere; }</style>
+
+<section class="monitor-workspace" aria-label={$t('Connection monitor', '连接监控')}>
+  {#if pending && state.connection.status === 'connected'}
+    <div class="reconnect-notice" role="note">
+      <span>{$t('Saved routing or DNS changes take effect after reconnecting.', '已保存的分流或 DNS 修改需重连后生效。')}</span>
+      <button class="secondary-button" disabled={applying || !state.connection.currentNodeId} on:click={applySaved}>{$t('Reconnect now', '立即重连生效')}</button>
+    </div>
+  {/if}
+  {#if error}<div class="reconnect-error" role="alert">{error}</div>{/if}
+  <SparklineStrip {state} {runtime} {monitor} {initialized} />
+  <div class="monitor-columns">
+    <div class="flow-panel">
+      <ConnectionTable {monitor} {searchQuery} {onSimulate} />
+    </div>
+    <div class="tunnel-panel">
+      <TunnelSidebar {state} {runtime} {monitor} {initialized} />
+    </div>
+  </div>
+</section>
+
+<style>
+  .monitor-workspace {
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    gap: 10px;
+    min-height: 100%;
+    height: 100%;
+  }
+
+  .monitor-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 304px;
+    gap: 10px;
+    min-height: 0;
+  }
+
+  .flow-panel, .tunnel-panel {
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .reconnect-notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 34px;
+    padding: 4px 10px;
+    border: 1px solid rgba(245, 158, 11, .28);
+    border-radius: var(--radius-sm);
+    background: rgba(245, 158, 11, .06);
+    color: var(--text-2);
+    font-size: 11px;
+  }
+
+  .reconnect-notice .secondary-button { min-height: 24px; padding: 0 9px; font-size: 11px; flex: none; }
+
+  .reconnect-error {
+    padding: 5px 10px;
+    border: 1px solid rgba(248, 113, 113, .35);
+    border-radius: var(--radius-sm);
+    background: rgba(248, 113, 113, .06);
+    color: var(--red);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 960px) {
+    .monitor-workspace { height: auto; grid-template-rows: auto auto auto; }
+    .monitor-columns { grid-template-columns: minmax(0, 1fr); }
+    .flow-panel { max-height: 52vh; }
+  }
+</style>

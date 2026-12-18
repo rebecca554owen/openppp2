@@ -62,6 +62,11 @@ namespace vmux {
         void                                            close() noexcept;
         /** @brief Query whether this object has been disposed. */
         bool                                            is_disposed() noexcept { return status_.disposed_; }
+        /** @brief Returns cumulative bytes forwarded to the local socket (downlink). */
+        uint64_t                                        get_rx_bytes() const noexcept { return rx_bytes_.load(std::memory_order_relaxed); }
+        /** @brief Returns cumulative bytes forwarded from the local socket (uplink). */
+        uint64_t                                        get_tx_bytes() const noexcept { return tx_bytes_.load(std::memory_order_relaxed); }
+
         /** @brief Query whether the local and remote ends are established. */
         bool                                            is_connected() noexcept { return !status_.disposed_ && status_.connected_; }
         /** @brief Start reading from local socket and forwarding to peer. */
@@ -191,6 +196,8 @@ namespace vmux {
          *        `bad_weak_ptr` (std::terminate); locking this weak reference
          *        instead yields an empty pointer without throwing.
          */
+        std::atomic<uint64_t>                           rx_bytes_{0};       ///< Cumulative bytes delivered to local socket.
+        std::atomic<uint64_t>                           tx_bytes_{0};       ///< Cumulative bytes read from local socket.
         std::weak_ptr<vmux_skt>                         self_weak_;
     };
 }

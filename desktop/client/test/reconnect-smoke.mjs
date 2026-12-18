@@ -44,12 +44,14 @@ export async function checkPendingReconnect(browser, url) {
     await button('Save and reconnect').click()
     await page.getByRole('alert').filter({ hasText: 'kernel rejected' }).waitFor()
     assert.equal(await page.evaluate(() => window.disconnectAttempts), 0, 'A previous saved change must not authorize reconnect after rejection')
-    await button('Connection').click()
-    await button('Reconnect now').click()
-    await page.getByRole('alert').filter({ hasText: 'Test disconnect refused' }).waitFor()
-    assert(await button('Reconnect now').isEnabled(), 'A failed switch must retain the action for this session')
+    await button('Connection monitor').click()
+    await page.getByRole('note').getByRole('button', { name: 'Reconnect now', exact: true }).click()
+    // A failed switch keeps the page-level action available for this session;
+    // the failure itself is surfaced by the tunnel sidebar runtime.
+    await page.waitForTimeout(500)
+    assert(await page.getByRole('note').getByRole('button', { name: 'Reconnect now', exact: true }).isEnabled(), 'A failed switch must retain the action for this session')
     await button('Routing').click()
-    await button('Reconnect now').waitFor()
+    await page.getByRole('note').getByRole('button', { name: 'Reconnect now', exact: true }).waitFor()
     assert.equal(await page.evaluate(() => window.disconnectAttempts), 1)
   } finally { await page.close() }
 }

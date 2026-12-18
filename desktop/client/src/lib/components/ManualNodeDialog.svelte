@@ -72,11 +72,23 @@
   let error = ''
 
   function parseServer(server) {
-    const match = server.match(/^ppp:\/\/(?:(ws|wss)\/)?(\[[^\]]+\]|[^/:]+)(?::(\d+))?(\/.*)?$/i)
+    const legacy = server.match(/^ppp:\/\/(ws|wss)\/(\[[^\]]+\]|[^/:]+)(?::(\d+))?(\/.*)?$/i)
+    if (legacy) {
+      const transport = legacy[1].toLowerCase()
+      return {
+        transport,
+        host: legacy[2].replace(/^\[|\]$/g, ''),
+        port: Number(legacy[3] || (transport === 'wss' ? 443 : 80)),
+        path: legacy[4] || '/',
+      }
+    }
+    const match = server.match(/^(ppp|tcp|ws|wss):\/\/(\[[^\]]+\]|[^/:]+)(?::(\d+))?(\/.*)?$/i)
+    const scheme = match?.[1]?.toLowerCase() || 'ppp'
+    const transport = scheme === 'ws' || scheme === 'wss' ? scheme : 'tcp'
     return {
-      transport: match?.[1]?.toLowerCase() || 'tcp',
+      transport,
       host: match?.[2]?.replace(/^\[|\]$/g, '') || '',
-      port: Number(match?.[3] || 20000),
+      port: Number(match?.[3] || (transport === 'wss' ? 443 : transport === 'ws' ? 80 : 20000)),
       path: match?.[4] || '/',
     }
   }
@@ -96,7 +108,8 @@
     const proxySocksPort = positivePort(socksPort, $t('SOCKS port','SOCKS 端口'))
     const authority = host.includes(':') && !host.startsWith('[') ? `[${host.trim()}]` : host.trim()
     const suffix = transportType === 'tcp' ? '/' : `${path.startsWith('/') ? path : `/${path}`}`
-    const server = `ppp://${transportType === 'tcp' ? '' : `${transportType}/`}${authority}:${serverPort}${suffix}`
+    const scheme = transportType === 'tcp' ? 'ppp' : transportType
+    const server = `${scheme}://${authority}:${serverPort}${suffix}`
     const config = structuredClone(initial)
     config.concurrent = Math.max(1, Number(concurrent) || 1)
     config.key = {
@@ -213,7 +226,7 @@
 
 <style>
   .modal-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px; background: rgba(0,0,0,.68); }
-  .node-dialog { width: min(760px, 100%); max-height: min(760px, calc(100vh - 48px)); display: grid; grid-template-rows: auto minmax(0,1fr) auto; overflow: hidden; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: 0 24px 80px rgba(0,0,0,.45); }
+  .node-dialog { width: min(760px, 100%); max-height: min(760px, calc(100vh - 48px)); display: grid; grid-template-rows: auto minmax(0,1fr) auto; overflow: hidden; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); box-shadow: 0 24px 80px rgba(0,0,0,.45); }
   .dialog-head { min-height: 62px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 16px 10px 18px; border-bottom: 1px solid var(--border); }
   h2, h3 { margin: 0; } h2 { font-size: 14px; }
   .dialog-body { min-height: 0; overflow-y: auto; }
