@@ -203,15 +203,22 @@ public:
                 applied_bytes_per_second_);
         }
 
+        const bool binding_probe = discovery_ && applied_bytes_per_second_ != 0 &&
+            SaturatingMultiply(DeriveRate(candidate_bytes_per_second_,
+                observation.payload_to_wire_numerator,
+                observation.payload_to_wire_denominator), 1000) >=
+            SaturatingMultiply(applied_bytes_per_second_, DiscoveryBindingPermille);
+
         // Discovery ends only once the headroom granted for this capacity had
         // a full maturity window to show more delivery and did not. The
         // estimate must also have been published after the probe landed, so a
         // sample predating it cannot end discovery, and the carrier must have
         // filled its measured BDP: a starved sender's plateau reports the
-        // offered load, not the capacity above the cap. Then the cap did not
-        // shape that measurement, so the mature cap is trustworthy.
+        // offered load, not the capacity above the cap. Even a filled carrier
+        // cannot justify maturation if the probe may be shaping delivery.
         bool completed_now = false;
-        if (discovery_ && discovery_granted_capacity_bytes_per_second_ != 0 &&
+        if (discovery_ && !binding_probe &&
+            discovery_granted_capacity_bytes_per_second_ != 0 &&
             observation.at_capacity &&
             observation.capacity_updated_ms > discovery_granted_ms_ &&
             now >= discovery_granted_ms_ &&
@@ -225,11 +232,6 @@ public:
             completed_now = true;
         }
 
-        const bool binding_probe = discovery_ && applied_bytes_per_second_ != 0 &&
-            SaturatingMultiply(DeriveRate(candidate_bytes_per_second_,
-                observation.payload_to_wire_numerator,
-                observation.payload_to_wire_denominator), 1000) >=
-            SaturatingMultiply(applied_bytes_per_second_, DiscoveryBindingPermille);
         std::uint64_t target = discovery_
             ? DeriveDiscoveryRate(candidate_bytes_per_second_,
                 observation.payload_to_wire_numerator,
