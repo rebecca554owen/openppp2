@@ -24,6 +24,10 @@
 #include <ppp/app/mux/vmux_skt.h>
 
 #include <atomic>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <vector>
 
 namespace ppp::configurations { class AppConfiguration; }
 
@@ -34,6 +38,7 @@ namespace ppp {
 
             namespace proxys {
                 class VEthernetLocalProxySwitcher;
+                struct LocalProxyConnectionInfo;
 
                 /**
                  * @brief Handles the lifecycle of one accepted local proxy client connection.
@@ -100,6 +105,7 @@ namespace ppp {
                      */
                     virtual void                                                        Dispose() noexcept;
                     bool                                                                IsPortAging(uint64_t now) noexcept { return disposed_.load(std::memory_order_acquire) || now >= timeout_; }
+                    bool                                                                SnapshotInfo(LocalProxyConnectionInfo& out) const noexcept;
                     /**
                      * @brief Converts host/port text into a protocol endpoint descriptor.
                      * @param host Host, IP literal, or endpoint text.
@@ -159,6 +165,19 @@ namespace ppp {
                     std::shared_ptr<RinetdConnection>                                   connection_rinetd_;
                     std::shared_ptr<vmux::vmux_skt>                                     connection_mux_;
                     std::shared_ptr<UserspaceSubnetBridge>                              connection_userspace_;
+                    mutable std::mutex                                                  telemetry_sync_;
+                    uint64_t                                                            telemetry_id_ = 0;
+                    uint16_t                                                            local_port_ = 0;
+                    int                                                                 target_port_ = 0;
+                    std::string                                                         target_host_;
+                    std::string                                                         policy_;
+                    uint64_t                                                            started_ms_ = 0;
+                    uint64_t                                                            closed_ms_ = 0;
+                    uint32_t                                                            connect_ms_ = 0;
+                    std::atomic<uint64_t>                                               tx_extra_bytes_{0};
+                    uint64_t                                                            final_rx_bytes_ = 0;
+                    uint64_t                                                            final_tx_bytes_ = 0;
+                    bool                                                                finalized_counters_ = false;
 #if defined(_IPHONE)
                     bool                                                                ios_child_transmission_slot_held_ = false;
                     uint64_t                                                            ios_child_transmission_slot_generation_ = 0;

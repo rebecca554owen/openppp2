@@ -189,6 +189,8 @@ namespace ppp {
                  * @note Default implementation is empty and can be overridden.
                  */
                 virtual void                                                    Update() noexcept {};
+                uint64_t                                                        GetRxBytes() const noexcept { return rx_bytes_.load(std::memory_order_relaxed); }
+                uint64_t                                                        GetTxBytes() const noexcept { return tx_bytes_.load(std::memory_order_relaxed); }
                 /**
                  * @brief Schedules asynchronous disposal of this connection.
                  * @return void.
@@ -363,6 +365,8 @@ namespace ppp {
                 ITransmissionPtr                                                transmission_; ///< Virtual Ethernet transmission channel used for protocol framing.
                 static constexpr int                                            kDirectCloseDrainPollMilliseconds = 5;
                 static constexpr int                                            kHalfClosePollMilliseconds = 20;
+                std::atomic<uint64_t>                                           rx_bytes_{0};
+                std::atomic<uint64_t>                                           tx_bytes_{0};
                 std::atomic<bool>                                               receive_half_close_relay_ = { false };
                 enum class DirectSendCloseState : uint8_t {
                     Open,

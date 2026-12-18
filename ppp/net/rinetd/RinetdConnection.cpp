@@ -254,6 +254,12 @@ namespace ppp {
                             [self, this, socket, to, buffer](const boost::system::error_code& ec, uint32_t sz) noexcept {
                                 bool ok = ec == boost::system::errc::success;
                                 if (ok) {
+                                    if (socket == local_socket_.get()) {
+                                        tx_bytes_.fetch_add(static_cast<uint64_t>(sz), std::memory_order_relaxed);
+                                    }
+                                    else {
+                                        rx_bytes_.fetch_add(static_cast<uint64_t>(sz), std::memory_order_relaxed);
+                                    }
                                     ok = ForwardXToY(socket, to, buffer);
                                 }
 

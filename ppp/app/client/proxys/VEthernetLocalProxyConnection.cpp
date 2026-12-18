@@ -30,6 +30,10 @@ namespace ppp {
     namespace app {
         namespace client {
             namespace proxys {
+                namespace {
+                    static std::atomic<uint64_t> LocalProxyTelemetryNextId{1};
+                }
+
                 /**
                  * @brief Builds a local proxy connection and initializes its timeout state.
                  */
@@ -42,8 +46,54 @@ namespace ppp {
                     , socket_(socket)
                     , configuration_(proxy->GetConfiguration())
                     , proxy_(proxy)
-                    , allocator_(configuration_->GetBufferAllocator()) {
+                    , allocator_(configuration_->GetBufferAllocator())
+                    , telemetry_id_(LocalProxyTelemetryNextId.fetch_add(1, std::memory_order_relaxed))
+                    , started_ms_(Executors::GetTickCount()) {
+                    if (NULLPTR != socket) {
+                        boost::system::error_code ec;
+                        boost::asio::ip::tcp::endpoint ep = socket->remote_endpoint(ec);
+                        if (!ec) {
+                            local_port_ = ep.port();
+                        }
+                    }
                     Update();
+                }
+
+                bool VEthernetLocalProxyConnection::SnapshotInfo(LocalProxyConnectionInfo& out) const noexcept {
+                    std::lock_guard<std::mutex> scope(telemetry_sync_);
+                    if (target_host_.empty() || target_port_ <= 0) {
+                        return false;
+                    }
+                    uint64_t rx = final_rx_bytes_;
+                    uint64_t tx = final_tx_bytes_;
+                    if (!finalized_counters_) {
+                        if (auto mux = connection_mux_; NULLPTR != mux) {
+                            rx = mux->get_rx_bytes();
+                            tx = mux->get_tx_bytes();
+                        }
+                        else if (auto rinetd = connection_rinetd_; NULLPTR != rinetd) {
+                            rx = rinetd->GetRxBytes();
+                            tx = rinetd->GetTxBytes();
+                        }
+                        else if (auto conn = connection_; NULLPTR != conn) {
+                            rx = conn->GetRxBytes();
+                            tx = conn->GetTxBytes();
+                        }
+                        tx += tx_extra_bytes_.load(std::memory_order_relaxed);
+                    }
+                    out.id = telemetry_id_;
+                    out.local_port = local_port_;
+                    out.target_port = target_port_;
+                    out.protocol = "TCP";
+                    out.target_host = target_host_;
+                    out.policy = policy_.empty() ? "Proxy" : policy_;
+                    out.rx_bytes = rx;
+                    out.tx_bytes = tx;
+                    out.started_ms = started_ms_;
+                    out.closed_ms = closed_ms_;
+                    out.connect_ms = connect_ms_;
+                    out.closed = disposed_.load(std::memory_order_acquire) || finalized_counters_;
+                    return true;
                 }
 
                 VEthernetLocalProxyConnection::~VEthernetLocalProxyConnection() noexcept {
@@ -76,11 +126,52 @@ namespace ppp {
                  * @brief Releases active bridge channels, closes socket, and unregisters self.
                  */
                 void VEthernetLocalProxyConnection::Finalize() noexcept {
+                    LocalProxyConnectionInfo closed_snapshot;
+                    bool record_closed = false;
                     for (;;) {
                         std::shared_ptr<VirtualEthernetTcpipConnection> connection = std::move(connection_);
                         std::shared_ptr<RinetdConnection> connection_rinetd = std::move(connection_rinetd_);
                         std::shared_ptr<vmux::vmux_skt> connection_mux = std::move(connection_mux_);
                         std::shared_ptr<UserspaceSubnetBridge> connection_userspace = std::move(connection_userspace_);
+
+                        {
+                            std::lock_guard<std::mutex> scope(telemetry_sync_);
+                            if (!finalized_counters_) {
+                                uint64_t rx = 0;
+                                uint64_t tx = 0;
+                                if (NULLPTR != connection_mux) {
+                                    rx = connection_mux->get_rx_bytes();
+                                    tx = connection_mux->get_tx_bytes();
+                                }
+                                else if (NULLPTR != connection_rinetd) {
+                                    rx = connection_rinetd->GetRxBytes();
+                                    tx = connection_rinetd->GetTxBytes();
+                                }
+                                else if (NULLPTR != connection) {
+                                    rx = connection->GetRxBytes();
+                                    tx = connection->GetTxBytes();
+                                }
+                                final_rx_bytes_ = rx;
+                                final_tx_bytes_ = tx + tx_extra_bytes_.load(std::memory_order_relaxed);
+                                closed_ms_ = Executors::GetTickCount();
+                                finalized_counters_ = true;
+                                if (!target_host_.empty() && target_port_ > 0) {
+                                    closed_snapshot.id = telemetry_id_;
+                                    closed_snapshot.local_port = local_port_;
+                                    closed_snapshot.target_port = target_port_;
+                                    closed_snapshot.protocol = "TCP";
+                                    closed_snapshot.target_host = target_host_;
+                                    closed_snapshot.policy = policy_.empty() ? "Proxy" : policy_;
+                                    closed_snapshot.rx_bytes = final_rx_bytes_;
+                                    closed_snapshot.tx_bytes = final_tx_bytes_;
+                                    closed_snapshot.started_ms = started_ms_;
+                                    closed_snapshot.closed_ms = closed_ms_;
+                                    closed_snapshot.connect_ms = connect_ms_;
+                                    closed_snapshot.closed = true;
+                                    record_closed = true;
+                                }
+                            }
+                        }
 
 #if defined(_IPHONE)
                         if (ios_child_transmission_slot_held_) {
@@ -123,6 +214,9 @@ namespace ppp {
                     }
 
                     disposed_.store(true, std::memory_order_release);
+                    if (record_closed && NULLPTR != proxy_) {
+                        proxy_->RecordClosedConnection(std::move(closed_snapshot));
+                    }
                     proxy_->ReleaseConnection(this);
                 }
 
@@ -175,9 +269,16 @@ namespace ppp {
                         return false;
                     }
 
+                    auto count_tx = [this, messages_size](bool ok) noexcept {
+                        if (ok && messages_size > 0) {
+                            tx_extra_bytes_.fetch_add(static_cast<uint64_t>(messages_size), std::memory_order_relaxed);
+                        }
+                        return ok;
+                    };
+
                     VirtualEthernetTcpipConnectionPtr V = this->connection_;
                     if (NULLPTR != V) {
-                        return V->SendBufferToPeer(y, messages, messages_size);
+                        return count_tx(V->SendBufferToPeer(y, messages, messages_size));
                     }
 
                     std::shared_ptr<RinetdConnection> R = this->connection_rinetd_;
@@ -193,17 +294,17 @@ namespace ppp {
                                 ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::SocketWriteFailed);
                             }
                         }
-                        return ok;
+                        return count_tx(ok);
                     }
 
                     std::shared_ptr<vmux::vmux_skt> K = this->connection_mux_;
                     if (NULLPTR != K) {
-                        return K->send_to_peer_yield(messages, messages_size, y);
+                        return count_tx(K->send_to_peer_yield(messages, messages_size, y));
                     }
 
                     std::shared_ptr<UserspaceSubnetBridge> U = this->connection_userspace_;
                     if (NULLPTR != U) {
-                        return U->Send(messages, messages_size);
+                        return count_tx(U->Send(messages, messages_size));
                     }
 
                     return ppp::diagnostics::SetLastError(ppp::diagnostics::ErrorCode::SessionTransportMissing);
@@ -267,6 +368,25 @@ namespace ppp {
 
                     auto self = shared_from_this();
                     ppp::string connect_host = destinationEP->Host;
+                    const uint64_t connect_started_ms = Executors::GetTickCount();
+                    auto set_telemetry = [this, connect_started_ms](const std::string& host, int port, const char* policy_name, bool record_rtt) noexcept {
+                        std::lock_guard<std::mutex> scope(telemetry_sync_);
+                        if (!host.empty()) {
+                            target_host_ = host;
+                        }
+                        if (port > 0) {
+                            target_port_ = port;
+                        }
+                        if (policy_name != nullptr && *policy_name != '\0') {
+                            policy_ = policy_name;
+                        }
+                        if (record_rtt) {
+                            uint64_t now_ms = Executors::GetTickCount();
+                            uint64_t delta = now_ms >= connect_started_ms ? (now_ms - connect_started_ms) : 0;
+                            connect_ms_ = static_cast<uint32_t>(std::min<uint64_t>(delta, 60000));
+                        }
+                    };
+                    set_telemetry(std::string(destinationEP->Host.data(), destinationEP->Host.size()), destinationEP->Port, "Proxy", false);
                     auto policy_switcher = exchanger_->GetSwitcher();
                     // Subnet-only proxy-only clients carry nothing but virtual-subnet peers.
                     if (policy_switcher && !policy_switcher->ProxyInternet(NULLPTR)) {
@@ -298,7 +418,10 @@ namespace ppp {
                             [&](const std::string& domain, boost::asio::ip::address& address) {
                                 return policy_switcher->ResolvePolicyDestination(domain, policy_snapshot, y, address);
                             }, target)) {
-                            if (target.policy_rejected) policy_switcher->RecordPolicyDecision(policy::PolicyAction::Reject);
+                            if (target.policy_rejected) {
+                                policy_switcher->RecordPolicyDecision(policy::PolicyAction::Reject);
+                                set_telemetry(original_host, destinationEP->Port, "Reject", false);
+                            }
                             return ppp::diagnostics::SetLastError(ppp::diagnostics::ErrorCode::NetworkAddressInvalid);
                         }
                         policy_switcher->RecordPolicyDecision(target.action);
@@ -306,15 +429,21 @@ namespace ppp {
                         // traffic: a host socket would leave through the physical default route.
                         if (policy_switcher->ProxySubnetUserspace(NULLPTR) &&
                             policy_switcher->IsVirtualSubnetAddress(target.address)) {
+                            set_telemetry(original_host, destinationEP->Port, "Proxy", true);
                             return ConnectUserspaceSubnet(target.address, destinationEP->Port, y);
                         }
                         if (target.action == policy::PolicyAction::Direct) {
+                            set_telemetry(original_host, destinationEP->Port, "Direct", false);
                             const int status = VEthernetNetworkTcpipConnection::Rinetd(self,
                                 exchanger_, context_, strand_, configuration, socket,
                                 boost::asio::ip::tcp::endpoint(target.address, destinationEP->Port),
                                 true, connection_rinetd_, y);
+                            if (status == 0) {
+                                set_telemetry(original_host, destinationEP->Port, "Direct", true);
+                            }
                             return status == 0;
                         }
+                        set_telemetry(!target.original_domain.empty() ? target.original_domain : original_host, destinationEP->Port, "Proxy", false);
                         // Keep the original domain as metadata; the peer connects to the policy DNS result.
                         connect_host = target.address.to_string();
                         if (!target.original_domain.empty()) {
@@ -353,6 +482,9 @@ namespace ppp {
                                 connection_rinetd_,
                                 y);
                             if (rinetd_status < 1) {
+                                if (rinetd_status == 0) {
+                                    set_telemetry(std::string(), destinationEP->Port, "Direct", true);
+                                }
                                 if (rinetd_status < 0) {
                                     if (ppp::diagnostics::ErrorCode::Success == ppp::diagnostics::GetLastErrorCode()) {
                                         ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::SocketConnectFailed);
@@ -372,6 +504,9 @@ namespace ppp {
                      */
                     int mux_status = VEthernetNetworkTcpipConnection::Mux(self, exchanger_, connect_host, destinationEP->Port, socket, connection_mux_, y);
                     if (mux_status < 1) {
+                        if (mux_status == 0) {
+                            set_telemetry(std::string(), destinationEP->Port, "Proxy", true);
+                        }
                         if (mux_status < 0) {
                             if (ppp::diagnostics::ErrorCode::Success == ppp::diagnostics::GetLastErrorCode()) {
                                 ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::HttpProxyApplyFailed);
@@ -426,6 +561,7 @@ namespace ppp {
                         ios_child_transmission_slot_generation_ = ios_child_slot_generation;
                     }
 #endif
+                    set_telemetry(std::string(), destinationEP->Port, "Proxy", true);
                     this->connection_ = std::move(connection);
                     return true;
                 }
