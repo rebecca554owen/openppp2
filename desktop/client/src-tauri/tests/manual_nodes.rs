@@ -80,6 +80,29 @@ fn manual_nodes_support_create_update_delete_and_merge() {
 
     delete_manual_node(&mut nodes, &updated.id).unwrap();
     assert!(nodes.is_empty());
+
+    let wss_legacy = upsert_manual_node(
+        &mut nodes,
+        input(None, "WSS Legacy", "ppp://wss/tunnel.example.com:62545/tun"),
+    )
+    .unwrap();
+    assert_eq!(
+        wss_legacy.server.as_deref(),
+        Some("wss://tunnel.example.com:62545/tun")
+    );
+    assert_eq!(
+        wss_legacy.config.as_ref().unwrap()["client"]["server"],
+        "wss://tunnel.example.com:62545/tun"
+    );
+    let wss_canonical = upsert_manual_node(
+        &mut nodes,
+        input(None, "WSS Direct", "wss://tunnel.example.com:443/tun"),
+    )
+    .unwrap();
+    assert_eq!(
+        wss_canonical.server.as_deref(),
+        Some("wss://tunnel.example.com:443/tun")
+    );
 }
 
 #[test]

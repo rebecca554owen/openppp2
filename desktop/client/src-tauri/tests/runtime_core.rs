@@ -261,3 +261,76 @@ fn stats_sampler_preserves_optional_multipath_runtime_fields_and_legacy_records(
     let legacy = sampler.consume_line(&stats_line(2000, 2, 2)).unwrap();
     assert!(legacy.multipath.is_none());
 }
+
+#[test]
+fn stats_sampler_tracks_live_connections_and_per_flow_rates() {
+    let mut sampler = StatsSampler::default();
+    let legacy = sampler.consume_line(&stats_line(1000, 100, 100)).unwrap();
+    assert!(!legacy.has_flow_telemetry);
+    assert!(legacy.connections.is_empty());
+
+    let mut first_json: serde_json::Value = serde_json::from_str(&stats_line(2000, 500, 200)).unwrap();
+    first_json["connections"] = serde_json::json!([
+        {
+            "id": 7,
+            "target": "api.github.com:443",
+            "protocol": "TCP",
+            "policy": "Proxy",
+            "local_port": 0,
+            "rx_bytes": 1000,
+            "tx_bytes": 500,
+            "started_ms": 1500,
+            "connect_ms": 28,
+            "closed": false
+        }
+    ]);
+    let first = sampler.consume_line(&first_json.to_string()).unwrap();
+    assert!(first.has_flow_telemetry);
+    assert_eq!(first.connections.len(), 1);
+    assert_eq!(first.connections[0].id, "flow-7");
+    assert_eq!(first.connections[0].target, "api.github.com:443");
+    assert_eq!(first.connections[0].policy, "Proxy");
+    assert_eq!(first.connections[0].rtt_ms, Some(28));
+    assert_eq!(first.connections[0].down_bps, 0.0);
+    assert_eq!(first.connections[0].up_bps, 0.0);
+    assert_eq!(first.connections[0].total_bytes, 1500);
+    assert_eq!(first.sampled_at - first.connections[0].started_at, 500);
+    assert_eq!(first.connections[0].status, "active");
+
+    let mut second_json: serde_json::Value = serde_json::from_str(&stats_line(3000, 5000, 2000)).unwrap();
+    second_json["connections"] = serde_json::json!([
+        {
+            "id": 7,
+            "target": "api.github.com:443",
+            "protocol": "TCP",
+            "policy": "Proxy",
+            "local_port": 0,
+            "rx_bytes": 3000,
+            "tx_bytes": 1500,
+            "started_ms": 1500,
+            "connect_ms": 28,
+            "closed": false
+        },
+        {
+            "id": 8,
+            "target": "example.com:80",
+            "protocol": "TCP",
+            "policy": "Direct",
+            "local_port": 0,
+            "rx_bytes": 400,
+            "tx_bytes": 100,
+            "started_ms": 2500,
+            "connect_ms": 0,
+            "closed": true
+        }
+    ]);
+    let second = sampler.consume_line(&second_json.to_string()).unwrap();
+    assert!(second.has_flow_telemetry);
+    assert_eq!(second.connections.len(), 2);
+    assert_eq!(second.connections[0].down_bps, 2000.0);
+    assert_eq!(second.connections[0].up_bps, 1000.0);
+    assert_eq!(second.connections[0].total_bytes, 4500);
+    assert_eq!(second.sampled_at - second.connections[0].started_at, 1500);
+    assert_eq!(second.connections[1].status, "closed");
+    assert_eq!(second.connections[1].rtt_ms, None);
+}

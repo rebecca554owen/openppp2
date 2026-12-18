@@ -998,6 +998,7 @@ namespace ppp {
                                 }
                                 else {
                                     ppp::diagnostics::datapath_perf::RecordTcpipBridgeSocketRead(bytes_transferred);
+                                    tx_bytes_.fetch_add(static_cast<uint64_t>(bytes_transferred), std::memory_order_relaxed);
                                     ppp::diagnostics::datapath_perf::Scope transmission_write_accepted_scope;
                                     if (ForwardSocketToTransmission(buffer, buffer_size, bytes_transferred, transmission_write_accepted_scope)) {
                                         Update();
@@ -1140,6 +1141,7 @@ namespace ppp {
                     if (ok) {
                         packets_to_socket++;
                         bytes_to_socket += packet_length;
+                        rx_bytes_.fetch_add(static_cast<uint64_t>(packet_length), std::memory_order_relaxed);
                         Update();
                     }
                     else {

@@ -14,6 +14,9 @@
 #include <ppp/threading/BufferswapAllocator.h>
 
 #include <atomic>
+#include <deque>
+#include <string>
+#include <vector>
 
 namespace ppp::configurations { class AppConfiguration; }
 
@@ -24,6 +27,21 @@ namespace ppp {
 
             namespace proxys {
                 class VEthernetLocalProxyConnection;
+
+                struct LocalProxyConnectionInfo final {
+                    uint64_t                                                            id = 0;
+                    uint16_t                                                            local_port = 0;
+                    int                                                                 target_port = 0;
+                    std::string                                                         protocol;
+                    std::string                                                         target_host;
+                    std::string                                                         policy;
+                    uint64_t                                                            rx_bytes = 0;
+                    uint64_t                                                            tx_bytes = 0;
+                    uint64_t                                                            started_ms = 0;
+                    uint64_t                                                            closed_ms = 0;
+                    uint32_t                                                            connect_ms = 0;
+                    bool                                                                closed = false;
+                };
 
                 /**
                  * @brief Accepts local proxy clients and dispatches per-client handlers.
@@ -75,6 +93,8 @@ namespace ppp {
                      * @brief Schedules asynchronous teardown on the switcher context.
                      */
                     virtual void                                                        Dispose()            noexcept;
+                    void                                                                SnapshotConnections(std::vector<LocalProxyConnectionInfo>& out, std::size_t max_entries = 128) noexcept;
+                    void                                                                RecordClosedConnection(LocalProxyConnectionInfo info) noexcept;
 
                 protected:
                     /**
@@ -154,6 +174,7 @@ namespace ppp {
                     std::shared_ptr<ppp::configurations::AppConfiguration>              configuration_;
                     std::shared_ptr<ppp::threading::Timer>                              timeout_;
                     VEthernetLocalProxyConnectionTable                                  connections_;
+                    std::deque<LocalProxyConnectionInfo>                                recent_closed_;
                 };
             }
         }
