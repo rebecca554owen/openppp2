@@ -6,6 +6,7 @@
   import { sessionKey, pendingReconnect, markPending } from '../lib/pendingReconnect.js'
   export let state
   export let runtime
+  export let reloadKey = 0
 
   const providerNames={ 'doh.pub':'DNSPod', alidns:['AliDNS','阿里 DNS'], '114':'114DNS', tuna:['TUNA','清华 TUNA'], baidu:['Baidu','百度'], '360':'360', cloudflare:'Cloudflare', google:'Google', quad9:'Quad9', adguard:'AdGuard', nextdns:'NextDNS', mullvad:'Mullvad' }
   const modes=[['auto','Auto','自动','Fake-IP in adapter mode, real resolution in proxy mode','网卡模式用 Fake-IP，代理模式用真实解析'],['real','Real IP','真实 IP','Answers carry real addresses','返回真实地址'],['fake-ip','Fake-IP','Fake-IP','Answers carry pool addresses mapped back to names; adapter mode only','返回地址池中的虚拟地址并映射回域名；仅网卡模式']]
@@ -20,12 +21,22 @@
   let overrides=structuredClone(state.networkOverrides || {})
   const base=parseBase(state.config)
   let newServer={}
+  let observedReloadKey = reloadKey
 
-  onMount(async () => {
-    try { info=await runtime.policyLoad(); policy=info.policy ? structuredClone(info.policy) : null; savedPolicy=info.policy ? structuredClone(info.policy) : null }
-    catch(cause) { loadFailed=true; error=String(cause) }
+  async function loadPolicy() {
+    loading=true; loadFailed=false
+    try {
+      info=await runtime.policyLoad()
+      policy=info.policy ? structuredClone(info.policy) : null
+      savedPolicy=info.policy ? structuredClone(info.policy) : null
+    } catch(cause) { loadFailed=true; error=String(cause) }
     finally { loading=false }
-  })
+  }
+  onMount(loadPolicy)
+  $: if (reloadKey !== observedReloadKey) {
+    observedReloadKey=reloadKey
+    loadPolicy()
+  }
 
   function label(name) {
     if(name && typeof name === 'object') return name.uri || JSON.stringify(name)
@@ -162,17 +173,18 @@
   .stack { display:grid; gap:14px; } .tight { margin:0 0 2px; } .label { font-size:12px; color:var(--text-2); } .small { font-size:12px; margin:0; }
   .upstreams { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:16px; }
   .chips, .servers { display:flex; flex-wrap:wrap; gap:8px; }
-  .chip { min-height:36px; padding:0 14px; border-radius:8px; border:1px solid var(--border-strong); background:var(--surface); color:var(--text); cursor:pointer; }
+  .chip { min-height:36px; padding:0 14px; border-radius:var(--radius-sm); border:1px solid var(--border-strong); background:var(--surface); color:var(--text); cursor:pointer; }
+  .chip:hover { border-color:var(--border-strong); background:var(--surface-hover); }
   .chip.active { border-color:var(--accent); background:var(--accent-soft); color:var(--accent); }
   .option { padding:4px 18px; border-bottom:1px solid var(--border); } .option:last-child { border-bottom:0; }
   .switch-line { display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:60px; cursor:pointer; } .switch-line > span { display:grid; gap:3px; }
   .extra { max-width:320px; padding-bottom:14px; }
   .inline-field { display:flex; flex-wrap:wrap; gap:12px; align-items:end; } .inline-field .field { flex:0 1 280px; }
-  .resolver { display:grid; gap:10px; padding:14px; border:1px solid var(--border); border-radius:10px; background:var(--surface); }
+  .resolver { display:grid; gap:10px; padding:14px; border:1px solid var(--border); border-radius:var(--radius); background:var(--surface); }
   .resolver-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
   .segmented.compact { min-height:32px; } .segmented.compact button { padding:5px 12px; }
-  .server { display:inline-flex; align-items:center; gap:4px; min-height:30px; padding:0 4px 0 10px; border-radius:7px; background:var(--surface-hover); font-size:12px; }
-  .chip-x { display:inline-grid; place-items:center; width:24px; height:24px; border:0; border-radius:5px; background:transparent; color:var(--text-2); cursor:pointer; } .chip-x:hover { color:var(--text); background:var(--surface-raised); }
+  .server { display:inline-flex; align-items:center; gap:4px; min-height:30px; padding:0 4px 0 10px; border-radius:var(--radius-sm); background:var(--surface-hover); font-size:12px; }
+  .chip-x { display:inline-grid; place-items:center; width:24px; height:24px; border:0; border-radius:var(--radius-xs); background:transparent; color:var(--text-2); cursor:pointer; } .chip-x:hover { color:var(--text); background:var(--surface-raised); }
   .add-server { display:flex; gap:8px; } .add-server input { flex:1; min-width:0; }
   code { font-family:var(--mono); }
   .server { max-width:100%; overflow-wrap:anywhere; } .chip-x { flex:none; }
