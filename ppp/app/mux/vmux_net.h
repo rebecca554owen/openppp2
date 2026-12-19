@@ -7,6 +7,7 @@
  */
 
 #include "vmux.h"
+#include <ppp/app/mux/MuxAdaptiveCreditBatch.h>
 #include <ppp/app/mux/MuxFlowReorderBuffer.h>
 #include <ppp/app/mux/MuxFlowContextAdmission.h>
 #include <ppp/app/mux/IMuxTransport.h>
@@ -362,6 +363,7 @@ namespace vmux {
         struct tx_packet : rx_packet {
             tx_completion_ptr                                                       completion;
             bool                                                                    assign_seq = false; ///< compat: global sequence still to be assigned when the frame is handed to a carrier.
+            bool                                                                    short_credit_yielded = false; ///< A default flow-v2 bulk head has already allowed one short send.
         };
 
         typedef vmux::list<vmux_linklayer_ptr>                                      vmux_linklayer_list;
@@ -895,7 +897,7 @@ namespace vmux {
         static uint32_t                                                             peek_connection_id(const std::shared_ptr<Byte>& packet, int packet_length) noexcept;
 
         /** @brief Drain queued transmit packets using the legacy scheduler. */
-        bool                                                                        process_tx_compat_packets(bool interactive_only = false) noexcept;
+        bool                                                                        process_tx_compat_packets(bool interactive_only = false, bool* one_short_sent = nullptr) noexcept;
         /** @brief Drain the high-priority control-frame queue first (flow v2).
          *  @return false on a hard send failure, true otherwise.
          *  @details Control frames (syn/syn_ok/acceleration/keep_alived/mux_mode_set)
@@ -975,8 +977,9 @@ namespace vmux {
         void                                                                        account_flow_intent(uint32_t connection_id,
             ppp::app::mux::TcpIntent intent) noexcept;
         uint64_t                                                                     local_send_credit(vmux_linklayer& link, uint64_t frame_bytes = 0) noexcept;
+        using AdaptiveCreditBatch = ppp::app::mux::MuxAdaptiveCreditBatch;
         uint64_t                                                                     adaptive_send_credit(vmux_linklayer& link,
-            const ppp::app::multipath::PathTelemetry& telemetry, size_t live_carriers, uint64_t frame_bytes = 0) noexcept;
+            const ppp::app::multipath::PathTelemetry& telemetry, AdaptiveCreditBatch& batch) noexcept;
         uint64_t                                                                     refresh_link_write_high_water(vmux_linklayer& link, uint64_t now) noexcept;
         void                                                                         collect_stalled_link_retries(uint64_t now) noexcept;
         void                                                                         recover_intent_path_timeouts(uint64_t now) noexcept;
@@ -1077,6 +1080,11 @@ namespace vmux {
         vmux_intent_map                                                             intent_classifiers_; ///< connection_id -> bounded TCP intent classifier.
         vmux::unordered_map<uint32_t, ppp::app::mux::TcpIntent>                    flow_intents_;      ///< Sticky intent by logical connection.
         ppp::app::mux::TcpIntentConfig                                               intent_config_;
+#if defined(OPENPPP2_VMUX_SCHEDULER_EXPERIMENTS) && OPENPPP2_VMUX_SCHEDULER_EXPERIMENTS
+        bool                                                                        scheduler_experiments_on_ = true;  ///< Lab builds only.
+#else
+        bool                                                                        scheduler_experiments_on_ = false;
+#endif
         std::vector<ppp::app::mux::TcpIntentRule>                                   intent_rules_;
         std::atomic<bool>                                                           intent_routing_enabled_{false};
         vmux_tx_active_list                                                         active_tx_flows_;   ///< RR ring of cids with non-empty TX queues (strand-affine).

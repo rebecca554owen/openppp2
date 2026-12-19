@@ -377,6 +377,10 @@ openppp2_add_cpp_test(multipath_scheduler_test SOURCES
     multipath_scheduler_test.cpp)
 set_tests_properties(multipath_scheduler_test PROPERTIES LABELS "multipath;offline")
 
+openppp2_add_cpp_test(multipath_intent_routing_test SOURCES
+    multipath_intent_routing_test.cpp)
+set_tests_properties(multipath_intent_routing_test PROPERTIES LABELS "multipath;mux;offline")
+
 openppp2_add_cpp_test(vmux_intent_classifier_test SOURCES
     vmux_intent_classifier_test.cpp
     "${OPENPPP2_ROOT}/ppp/app/mux/TcpIntentClassifier.cpp")
