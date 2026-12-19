@@ -251,7 +251,11 @@ namespace vmux {
         // safely visible here.
         std::size_t active_links = 0;
         for (const vmux_linklayer_ptr& linklayer : rx_links_) {
-            if (NULLPTR != linklayer && linklayer->schedulable()) {
+            // usable() also consults the transport: a carrier whose socket died
+            // before its exit was delivered must not be reported as active,
+            // otherwise the runtime claims a healthy link count while the data
+            // path is dead.
+            if (NULLPTR != linklayer && linklayer->usable()) {
                 ++active_links;
             }
         }
@@ -572,6 +576,9 @@ namespace vmux {
 
             IMuxTransportPtr& connection = linklayer->connection;
             if (NULLPTR != connection) {
+                // Same reason as in on_link_exit(): drain the local receive queue
+                // before the socket closes so the peer sees FIN, not RST.
+                drain_carrier_receive(connection);
                 connection->Dispose();
             }
         }
@@ -627,11 +634,43 @@ namespace vmux {
             if (NULLPTR == link || link == except) {
                 continue;
             }
-            if (link->schedulable()) {
+            // usable() additionally requires the carrier transport to be alive: a
+            // carrier whose socket died while its exit was never delivered must
+            // not keep the session alive, otherwise the session hangs forever
+            // instead of being rebuilt.
+            if (link->usable()) {
                 ++live;
             }
         }
         return live;
+    }
+
+    /**
+     * @brief Drains the carrier's local receive queue before it is closed.
+     *
+     * @details A socket that still holds unread bytes at close() time makes the
+     *          kernel emit RST instead of FIN.  The peer then reports the carrier
+     *          as failed, discards the bytes it had not read yet and tears the
+     *          whole mux session down -- even when the carrier was closing after a
+     *          perfectly normal end of stream.  Draining the unread bytes first
+     *          lets close() emit FIN, so the peer observes a clean EOF.
+     *
+     * @param connection Carrier transport to drain.
+     * @return None.
+     * @note Only bytes this side received and no longer needs are discarded; the
+     *       send direction is untouched.
+     */
+    void vmux_net::drain_carrier_receive(const IMuxTransportPtr& connection) noexcept {
+        if (NULLPTR == connection) {
+            return;
+        }
+        ITransmissionPtr transmission = connection->GetTransmission();
+        if (NULLPTR == transmission) {
+            return;
+        }
+        if (transmission->DrainReceive()) {
+            ppp::telemetry::Count("mux.link.drain_receive", 1);
+        }
     }
 
     bool vmux_net::link_has_byte_credit(const vmux_linklayer_ptr& linklayer, int packet_length) noexcept {
@@ -732,7 +771,14 @@ namespace vmux {
     }
 
     void vmux_net::on_link_exit(const vmux_linklayer_ptr& linklayer, const char* reason) noexcept {
+        const char* why = (reason != NULLPTR && reason[0] != '\0') ? reason : "unspecified";
         if (base_.disposed_.load(std::memory_order_acquire)) {
+            // The session is already being torn down, so there is nothing left
+            // to isolate. This used to return silently, which made a lost
+            // carrier exit indistinguishable from a healthy one.
+            ppp::telemetry::Count("mux.link.exit.session_disposed", 1);
+            ppp::telemetry::Log(Level::kInfo, "mux",
+                "carrier exit ignored reason=%s (session already disposed)", why);
             return;
         }
 
@@ -741,18 +787,25 @@ namespace vmux {
         // listing the dead carrier for new frames again.
         if (NULLPTR != linklayer) {
             if (linklayer->exited_) {
+                ppp::telemetry::Count("mux.link.exit.duplicate", 1);
+                ppp::telemetry::Log(Level::kInfo, "mux",
+                    "carrier exit ignored reason=%s (carrier already exited)", why);
                 return;
             }
             linklayer->exited_ = true;
             linklayer->drain_.BeginRetire();
         }
 
-        const char* why = (reason != NULLPTR && reason[0] != '\0') ? reason : "unspecified";
         const size_t remaining = count_live_carriers(linklayer);
 
         remove_linklayer(linklayer);
         rx_forget_paused_link(linklayer);
         if (NULLPTR != linklayer && NULLPTR != linklayer->connection) {
+            // Drain the receive queue first: a carrier that closes with
+            // unread bytes queued makes the kernel emit RST, and the peer then
+            // treats a normal end of stream as a failure and tears the whole
+            // session down.
+            drain_carrier_receive(linklayer->connection);
             linklayer->connection->Dispose();
         }
 
@@ -946,7 +999,8 @@ namespace vmux {
             }
 
             out = std::move(fx.queue.front());
-            fx.queue.pop_front();            fx.visit_count++;
+            fx.queue.pop_front();
+            fx.visit_count++;
             const size_t nbytes = out.length > 0 ? (size_t)out.length : 0;
             if (nbytes <= fx.bytes) {
                 fx.bytes -= nbytes;
@@ -1795,7 +1849,7 @@ namespace vmux {
     void vmux_net::rx_pause_link(const vmux_linklayer_ptr& linklayer) noexcept {
         // A retiring carrier may still hold the missing frame and must keep
         // draining its receive side; only pause carriers that stay scheduled.
-        if (NULLPTR == linklayer || !linklayer->schedulable() ||
+        if (NULLPTR == linklayer || !linklayer->usable() ||
             linklayer->rx_paused_.load(std::memory_order_acquire)) {
             return;
         }
@@ -1832,7 +1886,7 @@ namespace vmux {
         // the hard bound instead of deadlocking the session.
         size_t paused_live = 0;
         for (const vmux_linklayer_ptr& link : rx_paused_links_) {
-            if (NULLPTR != link && link->schedulable() && link->rx_paused_.load(std::memory_order_acquire)) {
+            if (NULLPTR != link && link->usable() && link->rx_paused_.load(std::memory_order_acquire)) {
                 ++paused_live;
             }
         }
@@ -3400,8 +3454,9 @@ namespace vmux {
             return false;
         }
 
-        // Unified schedulability check (handshake complete + not retiring).
-        if (!linklayer->schedulable()) {
+        // Unified schedulability check (handshake complete + not retiring +
+        // transport still alive).
+        if (!linklayer->usable()) {
             return false;
         }
 
@@ -3823,11 +3878,16 @@ namespace vmux {
                     }
 
                     // Runtime grow links share on_link_exit: isolate when others live.
-                    vmux_post_exec(context_, strand_,
+                    if (!vmux_post_exec(context_, strand_,
                         [self, this, added]() noexcept {
                             on_link_exit(added, "runtime_forwarding_end");
                             return true;
-                        });
+                        })) {
+                        ppp::telemetry::Count("mux.link.exit.post_failed", 1);
+                        ppp::telemetry::Log(Level::kInfo, "mux",
+                            "carrier exit not delivered link=%u reason=runtime_forwarding_end (executor stopped)",
+                            (unsigned)(added ? added->id_ : 0));
+                    }
                 };
             if (!ppp::coroutines::YieldContext::Spawn(BufferAllocator.get(), *connection_context, connection_strand.get(), process)) {
                 remove_linklayer_locked(linklayer);
@@ -3884,11 +3944,20 @@ namespace vmux {
                     }
 
                     // Carrier exit: isolate if other live carriers remain.
-                    vmux_post_exec(context_, strand_,
+                    // The post can fail only when the executor is already gone
+                    // (the session is being torn down), but the failure must not
+                    // be silent: a carrier exit that is never delivered is what
+                    // leaves a session with dead carriers and no rebuild.
+                    if (!vmux_post_exec(context_, strand_,
                         [self, this, linklayer]() noexcept {
                             on_link_exit(linklayer, "forwarding_end");
                             return true;
-                        });
+                        })) {
+                        ppp::telemetry::Count("mux.link.exit.post_failed", 1);
+                        ppp::telemetry::Log(Level::kInfo, "mux",
+                            "carrier exit not delivered link=%u reason=forwarding_end (executor stopped)",
+                            (unsigned)(linklayer ? linklayer->id_ : 0));
+                    }
                 };
 
             if (!ppp::coroutines::YieldContext::Spawn(BufferAllocator.get(), *connection_context, connection_strand.get(), process)) {
@@ -3917,7 +3986,7 @@ namespace vmux {
             // Count links that are not already retiring.
             size_t live = 0;
             for (const vmux_linklayer_ptr& l : rx_links_) {
-                if (NULLPTR != l && l->schedulable()) {
+                if (NULLPTR != l && l->usable()) {
                     live++;
                 }
             }
@@ -3935,7 +4004,7 @@ namespace vmux {
             vmux_linklayer_ptr idle_victim;
             uint64_t best_score = 0;
             for (const vmux_linklayer_ptr& l : rx_links_) {
-                if (NULLPTR == l || !l->schedulable()) {
+                if (NULLPTR == l || !l->usable()) {
                     continue;
                 }
 
@@ -4122,7 +4191,7 @@ namespace vmux {
         // Count live (non-retiring) links and any pending grow already requested.
         size_t live = 0;
         for (const vmux_linklayer_ptr& l : rx_links_) {
-            if (NULLPTR != l && l->schedulable()) {
+            if (NULLPTR != l && l->usable()) {
                 live++;
             }
         }
@@ -4314,7 +4383,7 @@ namespace vmux {
             // may itself be queued on this carrier, so after the lease it reads
             // again (and is re-paused by the strand if it is still ahead). Fail
             // open if the sleep cannot be armed.
-            while (linklayer->rx_paused_.load(std::memory_order_acquire) && linklayer->schedulable()) {
+            while (linklayer->rx_paused_.load(std::memory_order_acquire) && linklayer->usable()) {
                 if (base_.disposed_.load(std::memory_order_acquire) || !linklayer_socket->IsLinked()) {
                     break;
                 }

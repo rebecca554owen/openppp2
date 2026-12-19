@@ -74,6 +74,34 @@ namespace vmux {
             bool schedulable() const noexcept {
                 return handshake_complete_.load(std::memory_order_acquire) && !drain_.retiring();
             }
+
+            /** True when the carrier transport is still usable.
+             *
+             * @details The linklayer bookkeeping (handshake_complete_, drain state)
+             *          says nothing about whether the carrier socket is alive. A
+             *          carrier whose socket died before its exit was delivered kept
+             *          counting as schedulable, so the runtime reported a healthy
+             *          link count while the data path was dead, and the session was
+             *          never rebuilt because no carrier exit ever arrived.
+             *
+             *          A linklayer without a transport is a synthetic carrier (unit
+             *          tests model the receive path that way): its liveness is
+             *          unknown, so it is not treated as dead.
+             * @return True when the carrier has no transport or its transport is
+             *         still linked.
+             */
+            bool transport_alive() const noexcept {
+                if (connection == NULLPTR) {
+                    return true;
+                }
+                return connection->IsLinked();
+            }
+
+            /** True when the carrier may still carry traffic: the handshake
+             *  completed, the carrier is not retiring, and its transport is alive. */
+            bool usable() const noexcept {
+                return schedulable() && transport_alive();
+            }
         }                                                                           vmux_linklayer;
 
         typedef std::shared_ptr<vmux_linklayer>                                     vmux_linklayer_ptr;
@@ -743,6 +771,8 @@ namespace vmux {
         void                                                                        on_link_exit(const vmux_linklayer_ptr& linklayer, const char* reason) noexcept;
         /** @brief Count handshake-complete non-retiring carriers (strand-affine). */
         size_t                                                                      count_live_carriers(const vmux_linklayer_ptr& except = NULLPTR) const noexcept;
+        /** @brief Drains the carrier's local receive queue before it is closed, so the close emits FIN and not RST. */
+        void                                                                        drain_carrier_receive(const IMuxTransportPtr& connection) noexcept;
         /** @brief True when the link still has room under the per-link byte high-water. */
         static bool                                                                 link_has_byte_credit(const vmux_linklayer_ptr& linklayer, int packet_length) noexcept;
         /** @brief Enqueue one data frame into the per-flow DRR queue (strand-affine). @return false when the per-flow cap rejected it (never silently dropped). */
