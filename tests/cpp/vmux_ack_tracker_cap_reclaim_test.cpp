@@ -139,6 +139,15 @@ struct vmux_net_test_access {
         RunOnStrandVoid(mux, [&]() { mux.release_flow_reliability_state(cid, keep_frames); });
     }
 
+    static void ReleaseConnection(vmux_net& mux, std::uint32_t cid) {
+        RunOnStrandVoid(mux, [&]() {
+            auto it = mux.skts_.find(cid);
+            if (it != mux.skts_.end() && it->second) {
+                mux.release_connection(cid, it->second.get());
+            }
+        });
+    }
+
     static void ForceAck(vmux_net& mux, std::uint64_t now) {
         RunOnStrandVoid(mux, [&]() { mux.maybe_send_ack(now, true); });
     }
@@ -356,6 +365,44 @@ void TestCapReclaimOnlyEvictsReleasedTrackers() {
             "the released tracker should have been reclaimed");
 }
 
+// Late frames of already-closed flows (FIN/retransmissions past the last
+// delivered DSN) are dropped and refused without being acknowledged. They used
+// to create an ACK tracker on arrival that was never marked released, filling
+// the 4096 cap and stalling ACKs for every new flow. Dropped/refused frames
+// must not consume tracker slots.
+void TestDroppedClosedFlowFramesDoNotLeakTrackers() {
+    ScopedMux mux;
+    vmux_net_test_access::ConfigureFlowV2(*mux);
+    const char payload[] = "x";
+    constexpr std::uint32_t churn = static_cast<std::uint32_t>(PPP_MUX_FLOW_MAX_CONTEXTS) + 128;
+    for (std::uint32_t cid = 1; cid <= churn; ++cid) {
+        vmux_net_test_access::InstallQueueOnlySkt(mux, cid);
+        const std::uint64_t now = 1000 + static_cast<std::uint64_t>(cid) * 4;
+        Require(vmux_net_test_access::ReceiveFlowFrame(*mux, cid, 1, payload, 1, now),
+                "in-order flow frame must be accepted");
+        vmux_net_test_access::ReleaseConnection(*mux, cid);
+        // seq 2 > last delivered DSN 1: closed-flow drop + refuse_flow path.
+        Require(vmux_net_test_access::ReceiveFlowFrame(*mux, cid, 2, payload, 1, now + 2),
+                "closed-flow late frame must be consumed (dropped/refused)");
+        if ((cid & 63) == 0) {
+            vmux_net_test_access::ClearCtrlQueue(*mux);
+        }
+    }
+    vmux_net_test_access::ClearCtrlQueue(*mux);
+    Require(vmux_net_test_access::AckTrackerCount(*mux) < 16,
+            "dropped/refused frames leaked ACK trackers");
+
+    constexpr std::uint32_t new_cid = 9001;
+    vmux_net_test_access::InstallQueueOnlySkt(mux, new_cid);
+    Require(vmux_net_test_access::ReceiveFlowFrame(*mux, new_cid, 1, payload, 1, 900000),
+            "new flow frame must still be accepted after churn");
+    Require(vmux_net_test_access::AckTrackerHas(*mux, new_cid),
+            "new flow space was refused by the tracker cap after churn");
+    vmux_net_test_access::ForceAck(*mux, 900100);
+    Require(vmux_net_test_access::AckFrameContainsCid(*mux, new_cid),
+            "new flow was not acknowledged after churn");
+}
+
 } // namespace
 
 int main() {
@@ -363,6 +410,7 @@ int main() {
         TestClosedFlowReacksDoNotFillTheTrackerCap();
         TestReleaseAckRetryReclaimsTracker();
         TestCapReclaimOnlyEvictsReleasedTrackers();
+        TestDroppedClosedFlowFramesDoNotLeakTrackers();
         std::cout << "vmux_ack_tracker_cap_reclaim_test: ok" << std::endl;
         return 0;
     }

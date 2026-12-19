@@ -1031,11 +1031,19 @@ namespace vmux {
             }
 
             if (fx.queue.empty()) {
-                fx.active = false;
-                fx.deficit = 0;
-                fx.quantum_due = true;
-                fx.visit_count = 0;
-                // Leave empty context; cleaned on next miss or finalize.
+                if (fx.bytes == 0 && !fx.rtx_parked) {
+                    // The flow has no queued TX work and is not parked on the
+                    // retransmit window: erase the empty context instead of
+                    // keeping one entry per completed flow for the lifetime
+                    // of the session (saw 7k+ stale entries under churn).
+                    tx_flows_.erase(it);
+                }
+                else {
+                    fx.active = false;
+                    fx.deficit = 0;
+                    fx.quantum_due = true;
+                    fx.visit_count = 0;
+                }
             }
             else if (fx.queue.front().length <= 0 ||
                 fx.deficit >= static_cast<int64_t>(fx.queue.front().length)) {
@@ -2195,6 +2203,10 @@ namespace vmux {
 
         if (seq == fx.flow_rx_next_) {
             // In-order: deliver immediately, then replay any contiguous buffered frames.
+            // Record the ACK space BEFORE maybe_release_flow(): a FIN frame
+            // releases the flow in this same tick and the release path marks
+            // the tracker released (and sweeps it after its final ACK).
+            note_ack_pending(cid, seq, now);
             if (cmd == cmd_fin) {
                 fx.fin_seen_ = true;
             }
@@ -2328,6 +2340,9 @@ namespace vmux {
                 (size_t)length,
                 flow_hard_cap,
                 entry_cap);
+            // Accepted by the reorder buffer (or an already-buffered duplicate):
+            // the peer holds this DSN until it hears an ACK for it.
+            note_ack_pending(cid, seq, now);
             if (inserted) {
                 note_flow_buffered((size_t)length);
                 fx.oldest_buffered_tick_ = ppp::app::mux::MuxGapClockOnBuffered(fx.oldest_buffered_tick_, now);
@@ -2490,10 +2505,16 @@ namespace vmux {
         const uint32_t seq = ntohl(h->seq);
         if (ordering_mode_ == ordering_flow_v2) {
             // flow_v2: only per-flow data frames participate in the DSN spaces.
+            // ACK accounting happens AFTER packet_input_flow() accepts the
+            // frame (in-order / buffered / re-acked). Recording it here for
+            // every arriving frame leaked one tracker for every frame that was
+            // later dropped or refused (closed-flow FIN, flow cap, reorder
+            // drop): those trackers were never marked released, filled the
+            // 4096-space cap and stopped ACKs for every new flow (session-wide
+            // data-plane stall until restart).
             if (!is_per_flow_data(cmd)) {
                 return;
             }
-            note_ack_pending(cid, seq, now);
             fec_note_received(linklayer, cid, seq, frame, length, now);
         }
         else {
@@ -2505,40 +2526,49 @@ namespace vmux {
         }
     }
 
+    bool vmux_net::ack_tracker_admit(uint32_t key_cid) noexcept {
+        if (ack_trackers_.size() < (size_t)PPP_MUX_FLOW_MAX_CONTEXTS ||
+            ack_trackers_.find(key_cid) != ack_trackers_.end()) {
+            return true;
+        }
+        // Reclaim released trackers first (prefer ones whose final ACK
+        // already went out). A dropped pending ACK is recovered by the
+        // peer's retransmission through the closed-flow re-ack path; a
+        // released tracker left in the map is not. Without this reclaim
+        // leaked release-time trackers fill the cap and new spaces stop
+        // being acknowledged entirely.
+        bool reclaimed = false;
+        for (auto it = ack_trackers_.begin(); it != ack_trackers_.end(); ++it) {
+            if (it->second.released() && !it->second.pending()) {
+                ack_trackers_.erase(it);
+                reclaimed = true;
+                break;
+            }
+        }
+        if (!reclaimed) {
+            for (auto it = ack_trackers_.begin(); it != ack_trackers_.end(); ++it) {
+                if (it->second.released()) {
+                    ack_trackers_.erase(it);
+                    reclaimed = true;
+                    break;
+                }
+            }
+        }
+        if (ack_trackers_.size() >= (size_t)PPP_MUX_FLOW_MAX_CONTEXTS) {
+            ppp::telemetry::Count("mux.ack.tracker.cap", 1);
+            return false; // Bound tracker growth from forged connection ids.
+        }
+        return true;
+    }
+
     void vmux_net::note_ack_pending(uint32_t connection_id, uint32_t seq, uint64_t now) noexcept {
         if (!reliability_on_) {
             return;
         }
 
         const uint32_t key_cid = (ordering_mode_ == ordering_compat) ? 0u : connection_id;
-        if (ack_trackers_.size() >= (size_t)PPP_MUX_FLOW_MAX_CONTEXTS && ack_trackers_.find(key_cid) == ack_trackers_.end()) {
-            // Reclaim released trackers first (prefer ones whose final ACK
-            // already went out). A dropped pending ACK is recovered by the
-            // peer's retransmission through the closed-flow re-ack path; a
-            // released tracker left in the map is not. Without this reclaim
-            // leaked release-time trackers fill the cap and new spaces stop
-            // being acknowledged entirely.
-            bool reclaimed = false;
-            for (auto it = ack_trackers_.begin(); it != ack_trackers_.end(); ++it) {
-                if (it->second.released() && !it->second.pending()) {
-                    ack_trackers_.erase(it);
-                    reclaimed = true;
-                    break;
-                }
-            }
-            if (!reclaimed) {
-                for (auto it = ack_trackers_.begin(); it != ack_trackers_.end(); ++it) {
-                    if (it->second.released()) {
-                        ack_trackers_.erase(it);
-                        reclaimed = true;
-                        break;
-                    }
-                }
-            }
-            if (ack_trackers_.size() >= (size_t)PPP_MUX_FLOW_MAX_CONTEXTS) {
-                ppp::telemetry::Count("mux.ack.tracker.cap", 1);
-                return; // Bound tracker growth from forged connection ids.
-            }
+        if (!ack_tracker_admit(key_cid)) {
+            return;
         }
         ack_trackers_[key_cid].Add(seq, (size_t)PPP_MUX_ACK_MAX_RANGES);
         ack_trackers_[key_cid].MarkPending();
@@ -2690,14 +2720,18 @@ namespace vmux {
         }
 
         const uint32_t key_cid = (ordering_mode_ == ordering_compat) ? 0u : connection_id;
+        if (!ack_tracker_admit(key_cid)) {
+            return;
+        }
         // The sequence is already part of the tracker's delivered set; adding
         // it again is idempotent and keeps the cumulative frontier correct.
-        ack_trackers_[key_cid].Add(seq, (size_t)PPP_MUX_ACK_MAX_RANGES);
-        ack_trackers_[key_cid].MarkPending();
+        ppp::app::mux::MuxAckTracker& tracker = ack_trackers_[key_cid];
+        tracker.Add(seq, (size_t)PPP_MUX_ACK_MAX_RANGES);
+        tracker.MarkPending();
         if (ordering_mode_ == ordering_flow_v2 && flows_.find(connection_id) == flows_.end()) {
             // Duplicate of a flow this side already released: the tracker is
             // transient, erase it as soon as this forced answer is queued.
-            ack_trackers_[key_cid].MarkReleased();
+            tracker.MarkReleased();
         }
         ppp::telemetry::Count("mux.ack.reack", 1);
         // The peer is waiting for exactly this answer, so it must not wait for
@@ -3923,7 +3957,10 @@ namespace vmux {
                         ntohl(rh->connection_id) == want.connection_id &&
                         ntohl(rh->seq) == want.sequence) {
                         ppp::telemetry::Count("mux.fec.recovered", 1);
-                        note_ack_pending(want.connection_id, want.sequence, now);
+                        // ACK accounting is done by packet_input_flow() once
+                        // the recovered frame is actually accepted; recording
+                        // it here leaked a tracker when the flow was already
+                        // gone and the recovered frame was dropped.
                         // Collected, not delivered here: the delivery re-enters
                         // this path and can erase the group that this traversal
                         // is holding an iterator for.

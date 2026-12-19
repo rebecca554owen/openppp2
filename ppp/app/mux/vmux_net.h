@@ -662,6 +662,8 @@ namespace vmux {
          *          (fast retransmit on dup-ACK distance, PTO as backstop) on any
          *          live carrier with the ORIGINAL sequence number.
          */
+        /** @brief Admit one tracker slot for key_cid within the per-session cap, reclaiming released trackers first. */
+        bool                                                                        ack_tracker_admit(uint32_t key_cid) noexcept;
         /** @brief Record one received reliable frame for ACK generation (strand-affine). */
         void                                                                        note_ack_pending(uint32_t connection_id, uint32_t seq, uint64_t now) noexcept;
         /** @brief Emit a cmd_ack frame when the delayed-ACK policy says so (strand-affine). */
