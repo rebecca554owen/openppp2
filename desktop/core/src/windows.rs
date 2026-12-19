@@ -532,7 +532,7 @@ mod native {
 
     #[link(name = "iphlpapi")]
     extern "system" {
-        fn GetExtendedTcpTable(
+        pub(crate) fn GetExtendedTcpTable(
             tcp_table: *mut c_void,
             size: *mut u32,
             order: i32,
@@ -677,6 +677,8 @@ mod native {
 
 pub const ALREADY_RUNNING: &str = "OpenPPP2 Client is already running";
 
+#[cfg(windows)]
+pub(crate) use native::GetExtendedTcpTable;
 #[cfg(windows)]
 pub use native::{
     activate_existing, administrator, autostart, elevate, instance, lookup_tcp_processes,

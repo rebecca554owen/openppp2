@@ -1,8 +1,11 @@
 use std::{
     collections::BTreeMap,
-    net::{Ipv4Addr, SocketAddrV4},
+    net::SocketAddrV4,
     time::Instant,
 };
+
+#[cfg(any(windows, test))]
+use std::net::Ipv4Addr;
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 struct Socket {
@@ -14,6 +17,7 @@ struct Socket {
 pub struct FlowTable {
     active: BTreeMap<Socket, (Instant, String)>,
 }
+#[cfg(any(windows, test))]
 fn decode(words: &[u32]) -> Vec<Socket> {
     let Some((&count, data)) = words.split_first() else {
         return vec![];
@@ -33,27 +37,16 @@ fn decode(words: &[u32]) -> Vec<Socket> {
 
 #[cfg(windows)]
 fn sockets() -> Vec<Socket> {
-    #[link(name = "iphlpapi")]
-    extern "system" {
-        fn GetExtendedTcpTable(
-            table: *mut u32,
-            size: *mut u32,
-            sorted: i32,
-            family: u32,
-            class: u32,
-            reserved: u32,
-        ) -> u32;
-    }
     let mut size = 0;
-    let mut data = Vec::new();
+    let mut data = Vec::<u32>::new();
     for _ in 0..3 {
         let ptr = if data.is_empty() {
             std::ptr::null_mut()
         } else {
-            data.as_mut_ptr()
+            data.as_mut_ptr().cast()
         };
         // AF_INET, TCP_TABLE_OWNER_PID_ALL. Windows returns a byte count including the header.
-        match unsafe { GetExtendedTcpTable(ptr, &mut size, 0, 2, 5, 0) } {
+        match unsafe { crate::windows::GetExtendedTcpTable(ptr, &mut size, 0, 2, 5, 0) } {
             0 => return decode(&data),
             122 if size <= 16 * 1024 * 1024 => data.resize((size as usize).div_ceil(4), 0),
             _ => break,
