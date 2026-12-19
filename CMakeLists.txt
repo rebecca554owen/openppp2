@@ -532,6 +532,12 @@ IF(PLATFORM_SYSTEM_WINDOWS)
 ENDIF()
 
 ADD_LIBRARY(openppp2_lib STATIC ${PPP_LIBRARY_SOURCES})
+
+# Do not enable unaccepted throughput experiments in release builds.
+OPTION(ENABLE_VMUX_SCHEDULER_EXPERIMENTS "Opt into unverified VMUX scheduler experiments (lab only)" OFF)
+IF(ENABLE_VMUX_SCHEDULER_EXPERIMENTS)
+    TARGET_COMPILE_DEFINITIONS(openppp2_lib PUBLIC OPENPPP2_VMUX_SCHEDULER_EXPERIMENTS=1)
+ENDIF()
 IF(ENABLE_P2P_V2_PRODUCTION)
     TARGET_COMPILE_DEFINITIONS(openppp2_lib PUBLIC OPENPPP2_P2P_V2_PRODUCTION=1)
 ELSE()
@@ -738,6 +744,9 @@ IF(ENABLE_VMUX_RECEIVE_SEMANTICS_TEST)
             "-Wl,--no-export-dynamic,--exclude-libs,libopenppp2_lib.a:libxtcp_static.a")
     ENDIF()
     ADD_TEST(NAME vmux_receive_semantics_test COMMAND vmux_receive_semantics_test)
+    ADD_TEST(NAME vmux_multipath_routing_test
+        COMMAND vmux_receive_semantics_test --multipath-routing)
+    SET_TESTS_PROPERTIES(vmux_multipath_routing_test PROPERTIES LABELS "mux;multipath;offline")
 ENDIF()
 
 IF(ENABLE_TESTS)
