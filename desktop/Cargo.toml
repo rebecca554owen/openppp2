@@ -1,0 +1,15 @@
+[workspace]
+members = ["core", "client/src-tauri", "native"]
+resolver = "2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = "s"
+
+[profile.native]
+inherits = "release"
+lto = "fat"
+opt-level = "z"
+panic = "abort"

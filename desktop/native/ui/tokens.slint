@@ -1,0 +1,40 @@
+export global Theme {
+    in-out property <bool> light;
+    out property <color> background: light ? #f4f5f7 : #0b1827;
+    out property <color> surface: light ? #ffffffd9 : #232427cf;
+    out property <color> hover: light ? #e7edf3 : #363c48;
+    out property <color> ink: light ? #15181e : #ebedf3;
+    out property <color> muted: light ? #525b67 : #b1bacb;
+    out property <color> line: light ? #24588426 : #ffffff12;
+    out property <color> accent: light ? #0069b3 : #8ac2ff;
+}
+
+export component Label inherits Text {
+    color: Theme.ink;
+    overflow: elide;
+    vertical-alignment: center;
+}
+export component Action inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    in property <image> icon;
+    in property <bool> primary;
+    private property <color> fg: primary ? #041a2b : selected ? Theme.accent : Theme.ink;
+    callback trigger();
+    min-width: caption.preferred-width + (icon.width > 0 ? 38px : 18px);
+    height: 28px;
+    background: primary ? (hit.has-hover ? #b7edff : #75d5ff) : hit.has-hover ? Theme.hover : selected ? #41baff35 : Theme.light ? #ffffff88 : #7fbfff0f;
+    border-width: 1px;
+    border-color: Theme.line;
+    animate background { duration: 120ms; easing: ease-out; }
+    border-radius: 4px;
+    HorizontalLayout {
+        alignment: center; spacing: 6px;
+        if root.icon.width > 0: Rectangle {
+            width: 15px;
+            Image { width: 15px; height: 15px; y: (parent.height - self.height)/2; source: root.icon; colorize: root.fg; }
+        }
+        caption := Label { text: root.label; color: root.fg; font-size: 12px; font-weight: root.primary ? 600 : 500; }
+    }
+    hit := TouchArea { mouse-cursor: pointer; clicked => { root.trigger(); } }
+}

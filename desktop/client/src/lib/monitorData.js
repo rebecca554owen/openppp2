@@ -381,7 +381,7 @@ export function deriveTunnelSummary(state, mockFallback = null) {
 }
 
 export function createLiveConnections(state) {
-  const raw = state?.stats?.connections
+  const raw = state?.stats?.tauriConnections ?? state?.stats?.connections
   if (!Array.isArray(raw) || raw.length === 0) return []
   const now = Number.isFinite(state?.stats?.sampledAt) ? state.stats.sampledAt : Date.now()
   return raw

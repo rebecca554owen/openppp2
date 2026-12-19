@@ -145,6 +145,64 @@ fn native_child_fixture() {
 }
 
 #[test]
+fn flow_rates_follow_ids_and_preserve_unavailable_counters() {
+    let mut sampler=StatsSampler::default();
+    for (ms,rx,expected) in [(1000,10,None),(1500,110,Some(200)),(2000,1,None)] {
+        let mut v:serde_json::Value=serde_json::from_str(&stats_line(ms,0,0)).unwrap();
+        v["connections"]=serde_json::json!([{"id":1,"client_port":40000,"listener_port":8080,"host":"example.org","port":443,"route":"proxy","connect_ms":15,"closed":false,"rx_bytes":rx}]);
+        let s=sampler.consume_line(&v.to_string()).unwrap();
+        assert_eq!(s.connections[0].rx_bps,expected);
+        assert_eq!(s.connections[0].tx_bps,None);
+    }
+}
+
+#[test]
+fn streamed_stats_survive_immediate_exit() {
+    let sample = stats_line(1000,123,456);
+    #[cfg(windows)]
+    let spec = CommandSpec::new("powershell.exe", vec![
+        "-NoProfile".to_string(), "-Command".to_string(),
+        format!("Write-Output 'startup'; Write-Output '{sample}'; #"),
+        "--stats-json=stdout".to_string(),
+    ]);
+    #[cfg(unix)]
+    let spec = CommandSpec::new("sh", ["-c", "echo startup; echo \"$1\"", "--stats-json=stdout", &sample]);
+    let (tx, rx) = mpsc::channel();
+    let mut manager = ProcessManager::new(move |event| { let _ = tx.send(event); });
+    manager.start(spec).unwrap();
+    let mut received = vec![];
+    loop {
+        match rx.recv_timeout(Duration::from_secs(10)).unwrap().event {
+            ProcessEvent::Stats(stats) => received.push((stats.rx_bytes,stats.tx_bytes)),
+            ProcessEvent::Exited(exit) => { assert!(exit.success); break; }
+            _ => {}
+        }
+    }
+    assert_eq!(received,vec![(123,456)]);
+}
+
+#[test]
+fn final_stats_precede_exit_for_short_lived_child() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("stats.ndjson");
+    let mut spec = fixture_command();
+    spec.stats_path = Some(path.clone());
+    let (tx, rx) = mpsc::channel();
+    let mut manager = ProcessManager::new(move |event| { let _ = tx.send(event); });
+    manager.start(spec).unwrap();
+    std::fs::write(path, format!("{}\n", stats_line(1000, 123, 456))).unwrap();
+    let mut samples = vec![];
+    loop {
+        match rx.recv_timeout(Duration::from_secs(3)).unwrap().event {
+            ProcessEvent::Stats(view) => samples.push((view.rx_bytes, view.tx_bytes)),
+            ProcessEvent::Exited(_) => break,
+            _ => {}
+        }
+    }
+    assert_eq!(samples, vec![(123, 456)]);
+}
+
+#[test]
 fn stop_then_restart_keeps_the_new_session_authoritative() {
     let mut manager = ProcessManager::new(|_| {});
     manager.start(fixture_command()).unwrap();
@@ -267,10 +325,10 @@ fn stats_sampler_tracks_live_connections_and_per_flow_rates() {
     let mut sampler = StatsSampler::default();
     let legacy = sampler.consume_line(&stats_line(1000, 100, 100)).unwrap();
     assert!(!legacy.has_flow_telemetry);
-    assert!(legacy.connections.is_empty());
+    assert!(legacy.tauri_connections.is_empty());
 
     let mut first_json: serde_json::Value = serde_json::from_str(&stats_line(2000, 500, 200)).unwrap();
-    first_json["connections"] = serde_json::json!([
+    first_json["tauri_connections"] = serde_json::json!([
         {
             "id": 7,
             "target": "api.github.com:443",
@@ -286,19 +344,19 @@ fn stats_sampler_tracks_live_connections_and_per_flow_rates() {
     ]);
     let first = sampler.consume_line(&first_json.to_string()).unwrap();
     assert!(first.has_flow_telemetry);
-    assert_eq!(first.connections.len(), 1);
-    assert_eq!(first.connections[0].id, "flow-7");
-    assert_eq!(first.connections[0].target, "api.github.com:443");
-    assert_eq!(first.connections[0].policy, "Proxy");
-    assert_eq!(first.connections[0].rtt_ms, Some(28));
-    assert_eq!(first.connections[0].down_bps, 0.0);
-    assert_eq!(first.connections[0].up_bps, 0.0);
-    assert_eq!(first.connections[0].total_bytes, 1500);
-    assert_eq!(first.sampled_at - first.connections[0].started_at, 500);
-    assert_eq!(first.connections[0].status, "active");
+    assert_eq!(first.tauri_connections.len(), 1);
+    assert_eq!(first.tauri_connections[0].id, "flow-7");
+    assert_eq!(first.tauri_connections[0].target, "api.github.com:443");
+    assert_eq!(first.tauri_connections[0].policy, "Proxy");
+    assert_eq!(first.tauri_connections[0].rtt_ms, Some(28));
+    assert_eq!(first.tauri_connections[0].down_bps, 0.0);
+    assert_eq!(first.tauri_connections[0].up_bps, 0.0);
+    assert_eq!(first.tauri_connections[0].total_bytes, 1500);
+    assert_eq!(first.sampled_at - first.tauri_connections[0].started_at, 500);
+    assert_eq!(first.tauri_connections[0].status, "active");
 
     let mut second_json: serde_json::Value = serde_json::from_str(&stats_line(3000, 5000, 2000)).unwrap();
-    second_json["connections"] = serde_json::json!([
+    second_json["tauri_connections"] = serde_json::json!([
         {
             "id": 7,
             "target": "api.github.com:443",
@@ -326,11 +384,11 @@ fn stats_sampler_tracks_live_connections_and_per_flow_rates() {
     ]);
     let second = sampler.consume_line(&second_json.to_string()).unwrap();
     assert!(second.has_flow_telemetry);
-    assert_eq!(second.connections.len(), 2);
-    assert_eq!(second.connections[0].down_bps, 2000.0);
-    assert_eq!(second.connections[0].up_bps, 1000.0);
-    assert_eq!(second.connections[0].total_bytes, 4500);
-    assert_eq!(second.sampled_at - second.connections[0].started_at, 1500);
-    assert_eq!(second.connections[1].status, "closed");
-    assert_eq!(second.connections[1].rtt_ms, None);
+    assert_eq!(second.tauri_connections.len(), 2);
+    assert_eq!(second.tauri_connections[0].down_bps, 2000.0);
+    assert_eq!(second.tauri_connections[0].up_bps, 1000.0);
+    assert_eq!(second.tauri_connections[0].total_bytes, 4500);
+    assert_eq!(second.sampled_at - second.tauri_connections[0].started_at, 1500);
+    assert_eq!(second.tauri_connections[1].status, "closed");
+    assert_eq!(second.tauri_connections[1].rtt_ms, None);
 }

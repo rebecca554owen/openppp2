@@ -1,0 +1,83 @@
+import { ScrollView, LineEdit, CheckBox } from "std-widgets.slint";
+import { Label, Theme, Action } from "../tokens.slint";
+
+export struct PathFields {
+    present: bool, path-id: string, connections: string,
+    by-url: bool, url: string, transport: string, host: string,
+    port: string, tls: string, http: string, ws-path: string,
+}
+export struct MultipathFields {
+    enabled: bool, policy: string, maximum: string, concurrent: string,
+    grace: string, paths: [PathFields],
+}
+component Field inherits HorizontalLayout {
+    in property <string> caption;
+    in property <string> value;
+    in property <string> hint;
+    callback update(string);
+    height: 30px;
+    Label { width: 148px; color: Theme.muted; text: root.caption; }
+    LineEdit { text: root.value; placeholder-text: root.hint; edited(v) => { root.update(v); } }
+}
+
+export component MultipathEditor inherits Rectangle {
+    in property <bool> english;
+    in property <MultipathFields> fields;
+    callback enable(bool);
+    callback policy(string);
+    callback maximum(string);
+    callback concurrent(string);
+    callback grace(string);
+    ScrollView {
+        VerticalLayout {
+            padding-right: 10px; spacing: 5px; alignment: start;
+            HorizontalLayout {
+                height: 30px;
+                CheckBox {
+                    text: root.english ? "Enable multipath" : "启用多路径";
+                    checked: root.fields.enabled;
+                    toggled => { root.enable(self.checked); }
+                }
+                Rectangle {}
+                Action { label: root.english ? "Adaptive" : "自适应"; selected: root.fields.policy == "adaptive"; trigger => { root.policy("adaptive"); } }
+                Action { label: root.english ? "Failover" : "故障转移"; selected: root.fields.policy == "failover"; trigger => { root.policy("failover"); } }
+            }
+            Field { caption: root.english ? "Max connections" : "最大连接数"; value: root.fields.maximum; hint: "1–32"; update(v) => { root.maximum(v); } }
+            Field { caption: root.english ? "Concurrent attempts" : "并发建连数"; value: root.fields.concurrent; hint: "1–8"; update(v) => { root.concurrent(v); } }
+            Field { caption: root.english ? "Recovery grace (ms)" : "恢复宽限期 (ms)"; value: root.fields.grace; hint: "1000–30000"; update(v) => { root.grace(v); } }
+            for row[i] in root.fields.paths: VerticalLayout {
+                spacing: 4px;
+                Rectangle { height: 1px; background: Theme.line; }
+                HorizontalLayout {
+                    height: 30px;
+                    Label { text: (root.english ? "Path " : "路径 ") + (i+1); color: row.present ? Theme.accent : Theme.muted; }
+                    if row.present: Action { label: "URL"; selected: row.by-url; trigger => { row.by-url = true; } }
+                    if row.present: Action { label: root.english ? "Endpoint" : "端点"; selected: !row.by-url; trigger => { row.by-url = false; } }
+                    Action {
+                        icon: row.present ? @image-url("../icons/trash-2.svg") : @image-url("../icons/plus.svg");
+                        label: row.present ? (root.english ? "Remove" : "移除") : (root.english ? "Add path" : "添加路径");
+                        trigger => { row.present = !row.present; }
+                    }
+                }
+                if row.present: VerticalLayout {
+                    spacing: 4px;
+                    Field { caption: root.english ? "Path ID" : "路径 ID"; value: row.path-id; update(v) => { row.path-id = v; } }
+                    Field { caption: root.english ? "Connections" : "连接数"; value: row.connections; hint: "1–32"; update(v) => { row.connections = v; } }
+                    if row.by-url: Field { caption: "URL"; value: row.url; hint: "tcp:// · ws:// · wss://"; update(v) => { row.url = v; } }
+                    if !row.by-url: HorizontalLayout {
+                        height: 28px;
+                        Label { width: 148px; text: root.english ? "Transport" : "传输方式"; color: Theme.muted; }
+                        Action { label: "TCP"; selected: row.transport == "tcp"; trigger => { row.transport = "tcp"; } }
+                        Action { label: "WS"; selected: row.transport == "ws"; trigger => { row.transport = "ws"; } }
+                        Action { label: "WSS"; selected: row.transport == "wss"; trigger => { row.transport = "wss"; } }
+                    }
+                    if !row.by-url: Field { caption: root.english ? "Connect host" : "连接主机"; value: row.host; update(v) => { row.host = v; } }
+                    if !row.by-url: Field { caption: root.english ? "Port" : "端口"; value: row.port; update(v) => { row.port = v; } }
+                    if !row.by-url && row.transport == "wss": Field { caption: root.english ? "TLS server name" : "TLS 服务器名称"; value: row.tls; update(v) => { row.tls = v; } }
+                    if !row.by-url && row.transport != "tcp": Field { caption: "HTTP Host"; value: row.http; update(v) => { row.http = v; } }
+                    if !row.by-url && row.transport != "tcp": Field { caption: root.english ? "WebSocket path" : "WebSocket 路径"; value: row.ws-path; hint: "/"; update(v) => { row.ws-path = v; } }
+                }
+            }
+        }
+    }
+}

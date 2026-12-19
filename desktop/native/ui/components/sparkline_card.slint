@@ -1,0 +1,57 @@
+import { Theme, Label } from "../tokens.slint";
+export struct Metric { name: string, value: string, tint: color, plot: image, progress: float }
+export component MetricCard inherits Rectangle {
+    in property <Metric> data;
+    in property <int> index;
+    private property <color> accent: Theme.light ? root.data.tint.darker(32%) : root.data.tint;
+    height: 90px;
+    min-width: 0px; preferred-width: 0px; horizontal-stretch: 1;
+    background: Theme.surface;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.line;
+    VerticalLayout {
+        padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 6px;
+        HorizontalLayout {
+            height: 18px; spacing: 6px;
+            Rectangle {
+                width: 14px;
+                Image {
+                    y: 2px; width: 14px; height: 14px; colorize: root.index == 4 ? Theme.accent : root.accent;
+                    source: [@image-url("../icons/arrow-down.svg"), @image-url("../icons/arrow-up.svg"),
+                        @image-url("../icons/activity.svg"), @image-url("../icons/network.svg"),
+                        @image-url("../icons/gauge.svg")][root.index];
+                }
+            }
+            Label { text: root.data.name; color: Theme.muted; font-size: 12px; font-weight: 500; }
+        }
+        HorizontalLayout {
+            height: root.index == 2 || root.index == 3 ? 58px : 30px;
+            spacing: 8px;
+            if root.index == 2 || root.index == 3: Rectangle {
+                width: 8px;
+                Rectangle {
+                    y: 25px; height: 8px; border-radius: 4px;
+                    background: root.data.value == "—" ? Theme.muted : root.index == 2 ? #34d399 : #fbbf24;
+                }
+            }
+            Label {
+                text: root.data.value; font-size: 21px;
+                font-family: "Consolas"; font-weight: 600;
+            }
+        }
+        if root.index < 2: Image { source: root.data.plot; height: 28px; image-fit: fill; }
+        if root.index == 4: Rectangle {
+            height: 28px;
+            Rectangle {
+                y: 12px; height: 4px; border-radius: 2px;
+                background: Theme.light ? #17294218 : #ffffff20;
+                Rectangle {
+                    width: parent.width * clamp(root.data.progress, 0, 1);
+                    border-radius: 2px;
+                    background: @linear-gradient(90deg, #22d3ee, #34d399);
+                }
+            }
+        }
+    }
+}

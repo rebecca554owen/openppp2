@@ -2,6 +2,7 @@
 
 #include <ppp/app/runtime/DatapathAcceptanceBoundary.h>
 #include <ppp/app/runtime/RuntimeSnapshotJson.h>
+#include <ppp/app/runtime/ProxyFlowStats.h>
 #include <ppp/app/runtime/RuntimeXtcpStats.h>
 #include <ppp/tap/TapRuntimeStats.h>
 
@@ -57,7 +58,7 @@ namespace ppp {
             };
 
             inline std::string SerializeRuntimeStats(
-                const RuntimeStatsSample& sample) noexcept {
+                const RuntimeStatsSample& sample, bool include_connections = false) noexcept {
                 Json::Value root(Json::objectValue);
                 root["type"] = "ppp-stats";
 #if defined(PPP_COROUTINE_BACKEND_COROCC)
@@ -290,10 +291,17 @@ namespace ppp {
                         item["closed"] = conn.closed;
                         connections.append(std::move(item));
                     }
-                    root["connections"] = std::move(connections);
+                    root["tauri_connections"] = std::move(connections);
                 }
 
                 Json::Reader reader;
+#ifdef _WIN32
+                if (include_connections) {
+                    if (auto flows = ProxyFlowStats::Instance()) root["connections"] = flows->Snapshot();
+                }
+#else
+                (void)include_connections;
+#endif
                 Json::Value runtime(Json::objectValue);
                 const std::string runtime_json = SerializeRuntimeSnapshot(sample.runtime);
                 if (reader.parse(

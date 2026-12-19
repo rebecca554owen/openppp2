@@ -1,0 +1,72 @@
+import { Theme, Label, Action } from "../tokens.slint";
+import { LineEdit } from "std-widgets.slint";
+export component Titlebar inherits Rectangle {
+    in property <image> logo;
+    in property <string> status;
+    in property <string> primary;
+    in property <bool> english;
+    in property <bool> maximized;
+    in property <bool> connected;
+    in-out property <string> query;
+    out property <bool> searching: search.has-focus;
+    callback command(string);
+    public function focus-search() { search.focus(); }
+    in property <string> heading;
+    in property <string> subtitle;
+    in-out property <bool> paused;
+    in-out property <int> interval;
+    height: 72px;
+    drag := TouchArea {
+        private property <bool> moving;
+        pointer-event(event) => { if event.kind == PointerEventKind.down { self.moving = false; } }
+        moved => {
+            if self.pressed && !self.moving && (abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px) {
+                self.moving = true;
+                root.command("move");
+            }
+        }
+        double-clicked => { root.command("maximize"); }
+    }
+    HorizontalLayout {
+        spacing: 16px; padding-left: 4px;
+        VerticalLayout {
+            width: 178px; padding-top: 11px; padding-bottom: 11px;
+            Label { text: root.heading; font-size: 21px; font-weight: 700; }
+            Label { text: root.subtitle; color: Theme.muted; font-size: 12px; }
+        }
+        Rectangle {}
+        Rectangle {
+            min-width: 190px; max-width: 380px; horizontal-stretch: 6;
+            Rectangle {
+                height: 34px; y: 19px; border-radius: 10px; background: Theme.light ? #ffffffbb : #00000028;
+                border-width: 1px; border-color: search.has-focus ? Theme.accent : Theme.line;
+                Image { x: 12px; y: 9px; width: 16px; height: 16px; source: @image-url("../icons/search.svg"); colorize: Theme.muted; }
+                search := TextInput { x: 36px; width: parent.width - 48px; height: parent.height; vertical-alignment: center; single-line: true; color: Theme.ink; text <=> root.query; }
+                if root.query == "" && !search.has-focus: Label { x: 36px; width: parent.width - 42px; text: root.english ? "Search connections, nodes…" : "搜索连接、节点、进程…"; color: Theme.muted; }
+            }
+        }
+        Rectangle {}
+        Rectangle {
+            width: 120px;
+            Rectangle {
+                y: 19px; height: 34px; border-radius: 17px;
+                background: root.connected ? (connect.has-hover ? #ef444440 : #ef444425) : #3182ff33;
+                border-color: Theme.line; border-width: 1px;
+                HorizontalLayout {
+                    alignment: center; spacing: 7px;
+                    Rectangle { width: 15px; Image { y: 9px; height: 15px; width: 15px; source: @image-url("../icons/power.svg"); colorize: caption.color; } }
+                    caption := Label { text: root.primary; color: root.connected ? (Theme.light ? #ba2435 : #ff8589) : Theme.accent; font-weight: 600; }
+                }
+                connect := TouchArea { mouse-cursor: pointer; clicked => { root.command("toggle"); } }
+            }
+        }
+        Rectangle {
+            width: 194px;
+            HorizontalLayout {
+                y: 21px; height: 30px; spacing: 3px;
+                Action { icon: root.paused ? @image-url("../icons/play.svg") : @image-url("../icons/pause.svg"); label: root.paused ? (root.english ? "Resume" : "继续") : (root.english ? "Pause" : "暂停"); selected: root.paused; trigger => { root.paused = !root.paused; } }
+                for step in [1,2,5]: Action { label: step + "s"; selected: root.interval == step; trigger => { root.interval = step; } }
+            }
+        }
+    }
+}

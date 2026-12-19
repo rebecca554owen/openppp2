@@ -31,6 +31,15 @@ jobs:
     name: Verify CI and publish release
     runs-on: ubuntu-24.04
     steps:
+      - name: Require trusted workflow ref
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Dispatch releases from the trusted main branch"
+            exit 1
+          fi
+
       - name: Checkout release tag
         uses: actions/checkout@v4
         with:
@@ -79,8 +88,21 @@ jobs:
             echo "::error::Remote tag points to ${remote_sha}, checkout resolved to ${tag_sha}"
             exit 1
           fi
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$tag_sha" refs/remotes/origin/main; then
+            echo "::error::Release revision is not an ancestor of current main"
+            exit 1
+          fi
           echo "tag_sha=${tag_sha}" >> "$GITHUB_OUTPUT"
           echo "Releasing ${RELEASE_TAG} at ${tag_sha}"
+
+      - name: Prepare the reviewed release description
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 tools/prepare_reviewed_release_notes.py "$RELEASE_TAG" reviewed-release-body.md
 
       - name: Require successful CI for the release revision
         env:
@@ -170,6 +192,36 @@ jobs:
             exit 1
           fi
 
+      - name: Require and verify the Slint Windows x64 candidate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_SHA: ${{ steps.release.outputs.tag_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          workflow=build-windows-slint-candidate.yml
+          run_id=$(gh run list \
+            --workflow="$workflow" --branch main --commit="$RELEASE_SHA" \
+            --limit=1 --json databaseId --jq '.[0].databaseId // empty')
+          if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+            echo "::error::No trusted Slint workflow run found at $RELEASE_SHA"
+            exit 1
+          fi
+          run_summary=$(gh run view "$run_id" --json headSha,headBranch,conclusion \
+            --jq '[.headSha, .headBranch, (.conclusion // "pending")] | @tsv')
+          IFS=$'\t' read -r run_sha run_branch conclusion <<<"$run_summary"
+          if [[ "$run_sha" != "$RELEASE_SHA" || "$run_branch" != main || "$conclusion" != success ]]; then
+            echo "::error::Slint candidate must have a successful main run at the exact tag SHA"
+            exit 1
+          fi
+          artifact_dir=$(mktemp -d)
+          gh run download "$run_id" --name openppp2-slint-windows-x64-candidate --dir "$artifact_dir"
+          mkdir -p artifacts/build-windows-slint
+          python3 tools/verify_windows_slint_release.py "$artifact_dir" "$RELEASE_SHA" \
+            artifacts/build-windows-slint/openppp2-slint-windows-x64.zip
+          printf 'build-windows-slint-candidate_run_id=%s\n' "$run_id" >> build-provenance.txt
+          printf 'build-windows-slint-candidate_package_count=1\n' >> build-provenance.txt
+
       - name: Prepare release assets and checksums
         shell: bash
         run: |
@@ -221,9 +273,10 @@ jobs:
             "openppp2-linux-amd64-asan.zip"
             "openppp2-windows-x64-Release.zip"
             "openppp2-windows-ARM64-Release.zip"
+            "openppp2-slint-windows-x64.zip"
           )
-          if (( ${#required_package_assets[@]} != 33 )); then
-            echo "::error::Release package manifest must contain exactly 33 assets"
+          if (( ${#required_package_assets[@]} != 34 )); then
+            echo "::error::Release package manifest must contain exactly 34 assets"
             exit 1
           fi
           for name in "${required_package_assets[@]}"; do
@@ -242,6 +295,7 @@ jobs:
           cp build-provenance.txt release-assets/build-provenance.txt
           cat > release-assets/RELEASE-NOTES.txt <<'NOTES'
           ASan archives are diagnostic builds for debugging and sanitizer analysis. They are not production binaries; use the matching non-ASan platform archive for normal use.
+          Windows x64 desktop: start OpenPPP2-Client.exe from the Slint portable ZIP. No installer or signing is supplied. The raw Windows kernel archives and the source-run Tauri fallback remain separate.
           NOTES
           (
             cd release-assets
@@ -297,7 +351,7 @@ jobs:
           name: ${{ inputs.title }}
           prerelease: ${{ inputs.prerelease }}
           draft: true
-          body: ASan archives are diagnostic builds for debugging and sanitizer analysis. They are not production binaries; use the matching non-ASan platform archive for normal use.
+          body_path: reviewed-release-body.md
           files: release-assets/*
           generate_release_notes: true
           fail_on_unmatched_files: true
@@ -326,6 +380,11 @@ jobs:
           done
           if [[ "$object_type" != "commit" || "$object_sha" != "$RELEASE_SHA" ]]; then
             echo "::error::Remote tag changed before publication (resolved ${object_type} ${object_sha}, expected ${RELEASE_SHA})"
+            exit 1
+          fi
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$RELEASE_SHA" refs/remotes/origin/main; then
+            echo "::error::Release revision left main before publication"
             exit 1
           fi
           if [[ "$REUSE_PUBLISHED" == "true" ]]; then

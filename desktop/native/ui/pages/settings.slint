@@ -1,0 +1,269 @@
+import { Theme, Label, Action } from "../tokens.slint";
+import { TextEdit, LineEdit, ScrollView } from "std-widgets.slint";
+import { LegacyFields, LegacyEditor } from "legacy.slint";
+
+export struct PreferencesView {
+    english: bool, theme: string, proxy: bool, autostart: bool,
+    tray: bool, auto-proxy: bool, kernel: string,
+}
+export struct OptionFields {
+    http-bind: string, http-port: string, socks-bind: string, socks-port: string,
+    p2p: bool, direct: bool,
+    domestic: string, foreign: string, cache: bool, ttl: string, verify: bool,
+    ecs: bool, ecs-ip: string, fake: bool, pool: string, intercept: bool, stun: string,
+    tun-ip: string, tun-mask: string, gateway: string, tun-ipv6: string,
+    dns1: string, dns2: string, tcp-stack: string, mux: string, mux-mode: string,
+    mux-turbo: bool, vnet: bool, block-quic: bool, static-mode: bool,
+    proxy-subnet: bool, proxy-internet: bool, forwards: string,
+}
+
+component InputRow inherits HorizontalLayout {
+    in property <string> caption;
+    in property <string> value;
+    in property <string> hint;
+    callback update(string);
+    height: 32px;
+    Label { width: 148px; text: root.caption; color: Theme.muted; }
+    LineEdit { text: root.value; placeholder-text: root.hint; edited(text) => { root.update(text); } }
+}
+
+component ToggleRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback toggle();
+    height: 30px;
+    border-radius: 4px;
+    background: touch.has-hover ? Theme.hover : transparent;
+    Label { x: 6px; width: parent.width - 56px; text: root.label; }
+    Rectangle {
+        width: 32px; height: 18px; x: parent.width - 40px; y: 6px;
+        border-radius: 9px;
+        background: root.active ? Theme.accent : Theme.muted;
+        Rectangle {
+            x: root.active ? 16px : 2px; y: 2px;
+            width: 14px; height: 14px; border-radius: 7px; background: white;
+            animate x { duration: 120ms; easing: ease-out; }
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.toggle(); } }
+}
+component GroupHeading inherits Label {
+    height: 24px; font-size: 12px; font-weight: 600; color: Theme.muted;
+}
+component SummaryRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    height: 34px;
+    Label { width: 158px; text: root.label; color: Theme.muted; }
+    Label { text: root.value; }
+}
+component PreferencesSummary inherits Rectangle {
+    in property <PreferencesView> prefs;
+    private property <bool> en: root.prefs.english;
+    VerticalLayout {
+        alignment: start; spacing: 3px; padding: 4px;
+        HorizontalLayout {
+            height: 32px; spacing: 8px;
+            Image { width: 18px; source: @image-url("../icons/settings.svg"); colorize: Theme.accent; }
+            Label { text: root.en ? "Current preferences" : "当前设置"; font-size: 15px; font-weight: 600; }
+        }
+        Rectangle { height: 1px; background: Theme.line; }
+        SummaryRow { label: root.en ? "Language" : "语言"; value: root.en ? "English" : "简体中文"; }
+        SummaryRow {
+            label: root.en ? "Appearance" : "外观";
+            value: root.prefs.theme == "system" ? (root.en ? "System" : "跟随系统") : root.prefs.theme == "light" ? (root.en ? "Light" : "浅色") : (root.en ? "Dark" : "深色");
+        }
+        SummaryRow { label: root.en ? "Launch at sign-in" : "开机自启"; value: root.prefs.autostart ? (root.en ? "On" : "开启") : (root.en ? "Off" : "关闭"); }
+        SummaryRow { label: root.en ? "On window close" : "关闭窗口时"; value: root.prefs.tray ? (root.en ? "Minimize to tray" : "最小化到托盘") : (root.en ? "Quit" : "退出"); }
+        SummaryRow { label: root.en ? "On exit" : "退出时"; value: root.en ? "Disconnect" : "断开连接"; }
+        Rectangle { height: 1px; background: Theme.line; }
+        SummaryRow { label: root.en ? "Connection mode" : "连接模式"; value: root.prefs.proxy ? (root.en ? "Local proxy" : "本地代理") : "TUN"; }
+        SummaryRow { label: root.en ? "Automatic proxy" : "自动设置系统代理"; value: root.prefs.auto-proxy ? (root.en ? "On" : "开启") : (root.en ? "Off" : "关闭"); }
+        SummaryRow { label: root.en ? "Kernel" : "内核"; value: root.prefs.kernel == "" ? (root.en ? "Bundled ppp.exe" : "自带 ppp.exe") : root.prefs.kernel; }
+    }
+}
+export component OptionsEditor inherits Rectangle {
+    in property <PreferencesView> prefs;
+    in property <bool> english;
+    in property <bool> policy-enabled;
+    in property <string> kind;
+    in-out property <bool> raw;
+    in-out property <string> draft;
+    in-out property <OptionFields> fields;
+    in-out property <LegacyFields> legacy;
+    private property <int> section;
+    callback command(string);
+    private property <bool> editable: root.kind == "network" || root.kind == "launch" || root.kind == "config";
+    background: Theme.surface;
+    border-radius: 6px; border-width: 1px; border-color: Theme.line;
+    min-width: 500px;
+    VerticalLayout {
+        padding: 14px; spacing: 8px;
+        if !root.editable && root.draft == "": PreferencesSummary { prefs: root.prefs; }
+        if root.editable: HorizontalLayout {
+            height: 30px; spacing: 6px;
+            Label { font-size: 15px; font-weight: 600; text: root.kind == "network" ? (root.english ? "Network overrides" : "网络覆盖") : root.kind == "config" ? (root.english ? "Base configuration" : "基础配置") : (root.english ? "Launch options" : "启动参数"); }
+            Label { color: Theme.muted; text: root.english ? "Applies on reconnect" : "下次连接生效"; }
+            if root.kind != "config": Action { label: root.raw ? (root.english ? "Form" : "表单") : "JSON"; trigger => { root.command("options-mode"); } }
+            Action { label: root.english ? "Save" : "保存"; selected: true; icon: @image-url("../icons/save.svg"); trigger => { root.command("save"); } }
+        }
+        if root.editable: Rectangle { height: 1px; background: Theme.line; }
+        if !root.editable && root.draft != "": GroupHeading { text: root.english ? "Inspection results" : "检查结果"; }
+        if (root.editable && root.raw) || (!root.editable && root.draft != ""): TextEdit { text <=> root.draft; read-only: !root.editable; }
+        if !root.raw && root.kind == "network": HorizontalLayout {
+            height: 30px; alignment: start; spacing: 4px;
+            for title[i] in root.english ? ["Listeners and P2P","Legacy DNS","Legacy routing"] : ["监听与 P2P","传统 DNS","传统路由"]: Action {
+                label: title; selected: root.section == i; trigger => {root.section = i;}
+            }
+        }
+        if !root.raw && root.kind == "network" && root.section == 2: LegacyEditor { fields <=> root.legacy; english: root.english; policy-enabled: root.policy-enabled; }
+        if !root.raw && root.kind == "network" && root.section == 1 && root.policy-enabled: Label {
+            text: root.english ? "DNS is managed by the active routing policy." : "DNS 已由当前分流策略接管。";
+            color: Theme.muted; horizontal-alignment: center;
+        }
+        if !root.raw && root.kind == "network" && root.section == 1 && !root.policy-enabled: ScrollView {
+            VerticalLayout {
+                spacing: 4px; padding-right: 10px;
+                InputRow { caption: root.english ? "Domestic upstream" : "国内上游"; value: root.fields.domestic; update(v) => {root.fields.domestic = v;} }
+                HorizontalLayout {
+                    height: 30px;
+                    for name in ["doh.pub","alidns","114","tuna","baidu","360"]: Action {
+                        label: name; selected: root.fields.domestic == name; trigger => {root.fields.domestic = name;}
+                    }
+                }
+                InputRow { caption: root.english ? "Foreign upstream" : "国外上游"; value: root.fields.foreign; update(v) => {root.fields.foreign = v;} }
+                HorizontalLayout {
+                    height: 30px;
+                    for name in ["cloudflare","google","quad9","adguard","nextdns","mullvad"]: Action {
+                        label: name; selected: root.fields.foreign == name; trigger => {root.fields.foreign = name;}
+                    }
+                }
+                ToggleRow { label: root.english ? "Cache answers" : "缓存解析结果"; active: root.fields.cache; toggle => {root.fields.cache = !root.fields.cache;} }
+                if root.fields.cache: InputRow { caption: root.english ? "Cache TTL (s)" : "缓存时间（秒）"; value: root.fields.ttl; update(v) => {root.fields.ttl = v;} }
+                ToggleRow { label: root.english ? "Verify TLS certificates" : "校验 TLS 证书"; active: root.fields.verify; toggle => {root.fields.verify = !root.fields.verify;} }
+                ToggleRow { label: root.english ? "Intercept unmatched queries" : "拦截未匹配的查询"; active: root.fields.intercept; toggle => {root.fields.intercept = !root.fields.intercept;} }
+                ToggleRow { label: root.english ? "EDNS client subnet (ECS)" : "EDNS 客户端子网（ECS）"; active: root.fields.ecs; toggle => {root.fields.ecs = !root.fields.ecs;} }
+                if root.fields.ecs: InputRow { caption: root.english ? "ECS egress IP" : "ECS 出口 IP"; value: root.fields.ecs-ip; update(v) => {root.fields.ecs-ip = v;} }
+                ToggleRow { label: "Fake-IP"; active: root.fields.fake; toggle => {root.fields.fake = !root.fields.fake;} }
+                if root.fields.fake: InputRow { caption: root.english ? "Address pool" : "地址池"; value: root.fields.pool; update(v) => {root.fields.pool = v;} }
+                InputRow { caption: root.english ? "STUN candidates" : "STUN 候选地址"; hint: "host:port, host:port"; value: root.fields.stun; update(v) => {root.fields.stun = v;} }
+            }
+        }
+        if !root.raw && root.kind == "network" && root.section == 0: VerticalLayout {
+            spacing: 6px; alignment: start;
+            Label { height: 26px; color: Theme.muted; text: root.english ? "Local proxy listeners" : "本地代理监听"; }
+            InputRow { caption: root.english ? "HTTP bind" : "HTTP 监听地址"; value: root.fields.http-bind; update(v) => {root.fields.http-bind = v;} }
+            InputRow { caption: root.english ? "HTTP port" : "HTTP 端口"; value: root.fields.http-port; update(v) => {root.fields.http-port = v;} }
+            InputRow { caption: root.english ? "SOCKS bind" : "SOCKS 监听地址"; value: root.fields.socks-bind; update(v) => {root.fields.socks-bind = v;} }
+            InputRow { caption: root.english ? "SOCKS port" : "SOCKS 端口"; value: root.fields.socks-port; update(v) => {root.fields.socks-port = v;} }
+            ToggleRow { label: root.english ? "Enable P2P" : "启用 P2P"; active: root.fields.p2p; toggle => {root.fields.p2p = !root.fields.p2p;} }
+            if root.fields.p2p: HorizontalLayout {
+                height: 30px;
+                Label { text: root.english ? "Data path" : "数据路径"; }
+                Action { label: root.english ? "Relay" : "服务器中转"; selected: !root.fields.direct; trigger => {root.fields.direct = false;} }
+                Action { label: root.english ? "Prefer direct" : "优先直连"; selected: root.fields.direct; trigger => {root.fields.direct = true;} }
+            }
+        }
+        if !root.raw && root.kind == "launch": ScrollView {
+            VerticalLayout {
+                spacing: 5px; padding-right: 10px;
+                InputRow { caption: "TUN IP"; value: root.fields.tun-ip; update(v) => {root.fields.tun-ip = v;} }
+                InputRow { caption: root.english ? "Subnet mask" : "子网掩码"; value: root.fields.tun-mask; update(v) => {root.fields.tun-mask = v;} }
+                InputRow { caption: root.english ? "Gateway" : "网关"; value: root.fields.gateway; update(v) => {root.fields.gateway = v;} }
+                InputRow { caption: "TUN IPv6"; hint: root.english ? "Server assigned" : "由服务器分配"; value: root.fields.tun-ipv6; update(v) => {root.fields.tun-ipv6 = v;} }
+                InputRow { caption: "DNS 1"; value: root.fields.dns1; update(v) => {root.fields.dns1 = v;} }
+                InputRow { caption: "DNS 2"; value: root.fields.dns2; update(v) => {root.fields.dns2 = v;} }
+                HorizontalLayout {
+                    height: 30px;
+                    Label { text: root.english ? "TCP stack" : "TCP 栈"; }
+                    for stack in ["","native","lwip","xtcp"]: Action {
+                        label: stack == "" ? (root.english ? "Default" : "默认") : stack;
+                        selected: root.fields.tcp-stack == stack;
+                        trigger => {root.fields.tcp-stack = stack;}
+                    }
+                }
+                InputRow { caption: root.english ? "MUX links" : "MUX 数量"; value: root.fields.mux; update(v) => {root.fields.mux = v;} }
+                HorizontalLayout {
+                    height: 30px;
+                    Label { text: root.english ? "MUX mode" : "MUX 模式"; }
+                    for mode in ["compat","flow","balance","stripe"]: Action {
+                        label: mode; selected: root.fields.mux-mode == mode;
+                        trigger => {root.fields.mux-mode = mode;}
+                    }
+                }
+                if root.fields.mux-mode == "flow": ToggleRow { label: "Flow Turbo"; active: root.fields.mux-turbo; toggle => {root.fields.mux-turbo = !root.fields.mux-turbo;} }
+                ToggleRow { label: "VNet"; active: root.fields.vnet; toggle => {root.fields.vnet = !root.fields.vnet;} }
+                ToggleRow { label: root.english ? "Block QUIC" : "拦截 QUIC"; active: root.fields.block-quic; toggle => {root.fields.block-quic = !root.fields.block-quic;} }
+                ToggleRow { label: root.english ? "Static UDP" : "静态 UDP"; active: root.fields.static-mode; toggle => {root.fields.static-mode = !root.fields.static-mode;} }
+                ToggleRow { label: root.english ? "Proxy Internet" : "代理模式下代理上网"; active: root.fields.proxy-internet; toggle => {root.fields.proxy-internet = !root.fields.proxy-internet;} }
+                ToggleRow { label: root.english ? "Join virtual subnet in proxy mode" : "代理模式下接入虚拟子网"; active: root.fields.proxy-subnet; toggle => {root.fields.proxy-subnet = !root.fields.proxy-subnet;} }
+                if root.fields.proxy-subnet: InputRow { caption: root.english ? "TCP forwards" : "TCP 端口转发"; hint: "22, 8080:3000"; value: root.fields.forwards; update(v) => {root.fields.forwards = v;} }
+            }
+        }
+    }
+}
+export component Settings inherits Rectangle {
+    in property <PreferencesView> prefs;
+    in property <string> kind;
+    callback command(string);
+    private property <bool> en: prefs.english;
+    background: Theme.surface;
+    border-radius: 6px; border-width: 1px; border-color: Theme.line;
+    width: 344px;
+    ScrollView {
+      VerticalLayout {
+        padding: 12px; spacing: 3px; alignment: start;
+        GroupHeading { text: root.en ? "Configuration" : "配置"; }
+        HorizontalLayout {
+            height: 30px; spacing: 3px;
+            Action { icon: @image-url("../icons/network.svg"); label: root.en ? "Network" : "网络"; selected: root.kind == "network"; trigger => {root.command("network");} }
+            Action { icon: @image-url("../icons/settings.svg"); label: root.en ? "Launch" : "启动参数"; selected: root.kind == "launch"; trigger => {root.command("launch");} }
+            Action { icon: @image-url("../icons/file-json.svg"); label: root.en ? "Config" : "基础配置"; selected: root.kind == "config"; trigger => {root.command("config");} }
+        }
+        Rectangle { height: 1px; background: Theme.line; }
+        GroupHeading { text: root.en ? "General" : "常规"; }
+        HorizontalLayout {
+            height: 30px;
+            Label { text: root.en ? "Language" : "语言"; }
+            Action { label: "简体中文"; selected: !root.en; trigger => { root.command("pref:zh"); } }
+            Action { label: "English"; selected: root.en; trigger => { root.command("pref:en"); } }
+        }
+        HorizontalLayout {
+            height: 30px;
+            Label { text: root.en ? "Appearance" : "外观"; }
+            for option[i] in ["system","light","dark"]: Action {
+                label: root.en ? ["System","Light","Dark"][i] : ["跟随系统","浅色","深色"][i];
+                selected: root.prefs.theme == option;
+                trigger => { root.command("pref:" + option); }
+            }
+        }
+        ToggleRow { label: root.en ? "Launch at sign-in" : "开机自启"; active: root.prefs.autostart; toggle => { root.command("pref:autostart"); } }
+        ToggleRow { label: root.en ? "Close to tray" : "关闭到托盘"; active: root.prefs.tray; toggle => { root.command("pref:closeToTray"); } }
+        Rectangle { height: 1px; background: Theme.line; }
+        GroupHeading { text: root.en ? "Connection" : "连接"; }
+        HorizontalLayout {
+            height: 30px;
+            Label { text: root.en ? "Mode" : "连接模式"; }
+            Action { label: "TUN"; selected: !root.prefs.proxy; trigger => { root.command("pref:client"); } }
+            Action { label: root.en ? "Proxy" : "本地代理"; selected: root.prefs.proxy; trigger => { root.command("pref:proxy"); } }
+        }
+        ToggleRow { label: root.en ? "Automatic system proxy" : "自动设置系统代理"; active: root.prefs.auto-proxy; toggle => { root.command("pref:autoSystemProxy"); } }
+        Rectangle { height: 1px; background: Theme.line; }
+        GroupHeading { text: root.en ? "Kernel and diagnostics" : "内核与诊断"; }
+        HorizontalLayout {
+            height: 30px; spacing: 3px;
+            Action { label: root.en ? "Choose kernel" : "选择内核"; trigger => {root.command("pick");} }
+            Action { label: root.en ? "Version" : "检查版本"; trigger => {root.command("version");} }
+            Action { label: root.en ? "Preview" : "配置预览"; trigger => {root.command("preview");} }
+        }
+        Action { icon: @image-url("../icons/folder-open.svg"); label: root.en ? "Open data folder" : "打开数据目录"; trigger => {root.command("folder");} }
+        Rectangle { height: 1px; background: Theme.line; }
+        GroupHeading { text: root.en ? "Recovery" : "恢复"; }
+        HorizontalLayout {
+            height: 30px; spacing: 3px;
+            Action { label: root.en ? "Recover network" : "恢复网络"; trigger => {root.command("recover");} }
+            Action { label: root.en ? "Restore proxy" : "恢复系统代理"; trigger => {root.command("restore");} }
+        }
+      }
+    }
+}

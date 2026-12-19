@@ -180,7 +180,7 @@ class WindowsNetworkResourceContractTests(unittest.TestCase):
         self.assertIn("system_proxy_recovered", journal)
 
     def test_desktop_proxy_record_is_versioned_and_verified(self) -> None:
-        source = (ROOT / "desktop/client/src-tauri/src/windows.rs").read_text(
+        source = (ROOT / "desktop/core/src/windows.rs").read_text(
             encoding="utf-8"
         )
         self.assertIn('PROXY_BACKUP_SCHEMA', source)

@@ -9,6 +9,7 @@
 #include <ppp/app/client/proxys/VEthernetLocalProxyConnection.h>
 #include <ppp/app/client/proxys/LocalProxyPolicyDestination.h>
 #include <ppp/app/ProxySubnetOptions.h>
+#include <ppp/app/runtime/ProxyFlowStats.h>
 #include <ppp/diagnostics/Error.h>
 
 #include <ppp/IDisposable.h>
@@ -126,6 +127,9 @@ namespace ppp {
                  * @brief Releases active bridge channels, closes socket, and unregisters self.
                  */
                 void VEthernetLocalProxyConnection::Finalize() noexcept {
+#ifdef _WIN32
+                    if (auto flows = ppp::app::runtime::ProxyFlowStats::Instance()) flows->Close(this);
+#endif
                     LocalProxyConnectionInfo closed_snapshot;
                     bool record_closed = false;
                     for (;;) {
@@ -368,6 +372,17 @@ namespace ppp {
 
                     auto self = shared_from_this();
                     ppp::string connect_host = destinationEP->Host;
+#ifdef _WIN32
+                    auto flows = ppp::app::runtime::ProxyFlowStats::Instance();
+                    const auto started = std::chrono::steady_clock::now();
+                    std::string flow_host = flows ? std::string(connect_host.data(), connect_host.size()) : std::string();
+                    auto record = [&](const char* route) {
+                        if (flows && !disposed_.load(std::memory_order_acquire))
+                            flows->Add(this, socket->native_handle(), flow_host, destinationEP->Port, route, started);
+                    };
+#else
+                    auto record = [](const char*) {};
+#endif
                     const uint64_t connect_started_ms = Executors::GetTickCount();
                     auto set_telemetry = [this, connect_started_ms](const std::string& host, int port, const char* policy_name, bool record_rtt) noexcept {
                         std::lock_guard<std::mutex> scope(telemetry_sync_);
@@ -417,12 +432,16 @@ namespace ppp {
                             }
                             if (identity.is_fake_ip) original_host = identity.hostname;
                         }
+#ifdef _WIN32
+                        if (flows) flow_host = original_host;
+#endif
                         if (!ResolveLocalProxyPolicyDestination(policy_snapshot, original_host, true,
                             [&](const std::string& domain, boost::asio::ip::address& address) {
                                 return policy_switcher->ResolvePolicyDestination(domain, policy_snapshot, y, address);
                             }, target)) {
                             if (target.policy_rejected) {
                                 policy_switcher->RecordPolicyDecision(policy::PolicyAction::Reject);
+                                record("reject");
                                 set_telemetry(original_host, destinationEP->Port, "Reject", false);
                             }
                             return ppp::diagnostics::SetLastError(ppp::diagnostics::ErrorCode::NetworkAddressInvalid);
@@ -432,8 +451,12 @@ namespace ppp {
                         // traffic: a host socket would leave through the physical default route.
                         if (policy_switcher->ProxySubnetUserspace(NULLPTR) &&
                             policy_switcher->IsVirtualSubnetAddress(target.address)) {
-                            set_telemetry(original_host, destinationEP->Port, "Proxy", true);
-                            return ConnectUserspaceSubnet(target.address, destinationEP->Port, y);
+                            bool connected = ConnectUserspaceSubnet(target.address, destinationEP->Port, y);
+                            if (connected) {
+                                set_telemetry(original_host, destinationEP->Port, "Proxy", true);
+                                record("subnet");
+                            }
+                            return connected;
                         }
                         if (target.action == policy::PolicyAction::Direct) {
                             set_telemetry(original_host, destinationEP->Port, "Direct", false);
@@ -441,6 +464,7 @@ namespace ppp {
                                 exchanger_, context_, strand_, configuration, socket,
                                 boost::asio::ip::tcp::endpoint(target.address, destinationEP->Port),
                                 true, connection_rinetd_, y);
+                            if (status == 0) record("direct");
                             if (status == 0) {
                                 set_telemetry(original_host, destinationEP->Port, "Direct", true);
                             }
@@ -493,6 +517,7 @@ namespace ppp {
                                         ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::SocketConnectFailed);
                                     }
                                 }
+                                if (rinetd_status == 0) record("direct");
                                 return rinetd_status == 0;
                             }
 
@@ -515,6 +540,7 @@ namespace ppp {
                                 ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::HttpProxyApplyFailed);
                             }
                         }
+                        if (mux_status == 0) record("proxy");
                         return mux_status == 0;
                     }
 
@@ -566,6 +592,7 @@ namespace ppp {
 #endif
                     this->connection_ = std::move(connection);
                     set_telemetry(std::string(), destinationEP->Port, "Proxy", true);
+                    record("proxy");
                     return true;
                 }
 

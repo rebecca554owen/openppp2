@@ -1,0 +1,109 @@
+import { Theme, Label } from "../tokens.slint";
+import { ScrollView } from "std-widgets.slint";
+
+export struct TunnelField {
+    heading: bool,
+    label: string,
+    value: string,
+}
+
+component Control inherits Rectangle {
+    in property <string> caption;
+    in property <image> icon;
+    in property <bool> outline;
+    callback activated();
+    height: 27px;
+    border-radius: 7px;
+    border-color: Theme.line;
+    border-width: root.outline ? 1px : 0px;
+    background: hit.pressed ? #83beff35 : hit.has-hover ? (Theme.light ? #101b2d0f : #ffffff18) : transparent;
+    animate background { duration: 120ms; easing: ease-out; }
+    HorizontalLayout {
+        alignment: center; spacing: 5px;
+        if root.icon.width > 0: Rectangle {
+            width: 14px;
+            Image { y: (parent.height - self.height)/2; width: 14px; height: 14px; source: root.icon; colorize: Theme.muted; }
+        }
+        Label { text: root.caption; font-size: 12px; color: hit.has-hover ? Theme.accent : Theme.ink; }
+    }
+    hit := TouchArea { mouse-cursor: pointer; clicked => { root.activated(); } }
+}
+
+export component TunnelSidebar inherits Rectangle {
+    in property <bool> english;
+    in property <[TunnelField]> fields;
+    callback nodes();
+    callback command(string);
+    callback copy(string);
+    width: 264px;
+    background: Theme.surface;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.line;
+    VerticalLayout {
+        padding: 12px; spacing: 8px;
+        HorizontalLayout {
+            height: 27px; spacing: 7px;
+            Rectangle {
+                width: 17px;
+                Image { y: 5px; width: 17px; height: 17px; source: @image-url("../icons/network.svg"); colorize: Theme.accent; }
+            }
+            Label { text: root.english ? "Tunnel status" : "隧道状态"; font-size: 14px; font-weight: 600; }
+            Control { width: 88px; outline: true; caption: root.english ? "Select node" : "选择节点"; activated => { root.nodes(); } }
+        }
+        Rectangle {
+            height: 29px; border-radius: 8px;
+            background: Theme.light ? #18213a0c : #ffffff0d;
+            border-width: 1px; border-color: Theme.line;
+            HorizontalLayout {
+                padding: 1px;
+                Control { width: 127px; caption: root.english ? "TUN / Local proxy" : "TUN / 本地代理"; activated => { root.command("mode"); } }
+                Rectangle { width: 1px; Rectangle { y: 6px; width: 1px; height: 15px; background: Theme.line; } }
+                Control { caption: root.english ? "TCP latency" : "TCP 测速"; activated => { root.command("ping"); } }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 0px;
+            clip: true;
+            scroll := ScrollView {
+                width: parent.width;
+                height: parent.height;
+                viewport-height: root.fields.length * 23px + 12px;
+                viewport-width: self.visible-width;
+                for field[i] in root.fields: Rectangle {
+                    y: i * 23px;
+                    width: scroll.visible-width;
+                    height: 23px;
+                    background: hit.has-hover && hit.enabled ? Theme.hover : transparent;
+                    border-radius: 4px;
+                    HorizontalLayout {
+                        padding-left: 2px; padding-right: 12px; spacing: 4px;
+                        Label {
+                            width: root.english ? 86px : 74px;
+                            text: field.label; font-size: field.heading ? 11px : 12px;
+                            color: field.heading ? (Theme.light ? #00000085 : #ffffff73) : Theme.muted;
+                            font-weight: 400;
+                        }
+                        Label {
+                            text: field.value;
+                            horizontal-alignment: right;
+                            font-size: 12px;
+                            color: field.value == "—" ? Theme.muted : hit.has-hover && hit.enabled ? Theme.accent : Theme.ink;
+                        }
+                    }
+                    hit := TouchArea {
+                        enabled: !field.heading && field.value != "—";
+                        mouse-cursor: pointer;
+                        clicked => { root.copy(field.value); }
+                    }
+                }
+            }
+        }
+        Control {
+            outline: true; icon: @image-url("../icons/shield-check.svg");
+            caption: root.english ? "Restart as administrator" : "提权重启";
+            activated => { root.command("elevate"); }
+        }
+    }
+}

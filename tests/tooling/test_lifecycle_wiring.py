@@ -104,7 +104,7 @@ class LifecycleWiringTests(unittest.TestCase):
         self.assertIn("Dispose(ppp::function<void(bool)>", switcher_header)
 
     def test_desktop_persists_forced_stop_marker_and_restores_gate_on_startup(self) -> None:
-        desktop = (ROOT / "desktop/client/src-tauri/src/desktop.rs").read_text(
+        desktop = (ROOT / "desktop/core/src/service.rs").read_text(
             encoding="utf-8"
         )
         self.assertIn('const NETWORK_RECOVERY_MARKER: &str = "network-recovery.pending"', desktop)
@@ -119,7 +119,7 @@ class LifecycleWiringTests(unittest.TestCase):
         self.assertIn("if recovery_marker.exists()", desktop)
         self.assertIn("process.mark_recovery_pending()", desktop)
         recovery = desktop[desktop.index("fn recover_pending_network"):
-                           desktop.index("impl DesktopState")]
+                           desktop.index("impl ClientService")]
         self.assertIn('"--network-recovery"', recovery)
         self.assertIn("--network-recovery-dir=", recovery)
         self.assertIn("run_recovery_worker", recovery)
@@ -130,12 +130,12 @@ class LifecycleWiringTests(unittest.TestCase):
         )
 
     def test_desktop_startup_retries_marker_before_exposing_connect(self) -> None:
-        desktop = (ROOT / "desktop/client/src-tauri/src/desktop.rs").read_text(
+        desktop = (ROOT / "desktop/core/src/service.rs").read_text(
             encoding="utf-8"
         )
         startup = desktop[
             desktop.index("let mut process = process;"):
-            desktop.index("Ok(Self {")
+            desktop.index("let service = Arc::new(Self {")
         ]
         self.assertIn("if recovery_marker.exists()", startup)
         self.assertIn("journal_exists", startup)
@@ -152,7 +152,7 @@ class LifecycleWiringTests(unittest.TestCase):
         self.assertNotIn("clear_network_recovery_marker", exit_handler)
 
     def test_core_recovery_worker_clears_pending_only_after_verified_success(self) -> None:
-        process = (ROOT / "desktop/client/src-tauri/src/process.rs").read_text(
+        process = (ROOT / "desktop/core/src/process.rs").read_text(
             encoding="utf-8"
         )
         self.assertIn("pub fn run_recovery_worker", process)

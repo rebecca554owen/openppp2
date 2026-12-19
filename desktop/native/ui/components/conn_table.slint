@@ -1,0 +1,146 @@
+import { ListView } from "std-widgets.slint";
+import { Label, Theme, Action } from "../tokens.slint";
+export struct ConnectionRow {
+    uid: string, destination: string, process: string, route: string, delay: string,
+    down: string, up: string, total: string, duration: string, heat: int, closed: bool,
+}
+component Columns inherits HorizontalLayout {
+    in property <[string]> values;
+    in property <bool> header;
+    in property <string> route;
+    in property <bool> english;
+    in property <bool> highlighted;
+    private property <color> badge: Theme.light ? #1056ba : #91caff;
+    in property <int> sort-column;
+    in property <bool> reverse;
+    callback sort(int);
+    padding-left: 10px;
+    padding-right: 10px;
+    spacing: 8px;
+    for value[i] in root.values: Rectangle {
+        min-width: 0px; preferred-width: 0px;
+        horizontal-stretch: [24,15,9,10,12,12,11,7][i];
+        private property <int> column: [0,7,1,2,3,4,5,6][i];
+        clip: true;
+        if i == 2 && !root.header: Rectangle {
+            y: 5px; height: 20px; width: min(60px, parent.width);
+            border-radius: 5px;
+            background: root.highlighted ? #0a1b3fbb : root.badge.with-alpha(0.14);
+            Label {
+                horizontal-alignment: center;
+                text: root.route == "direct" ? (root.english ? "Direct" : "直连")
+                    : root.route == "reject" ? (root.english ? "Reject" : "拒绝")
+                    : root.route == "subnet" ? (root.english ? "Subnet" : "子网")
+                    : root.route == "proxy" ? "proxy" : value;
+                font-size: 11px; font-weight: 600;
+                color: root.highlighted ? white : root.badge;
+            }
+        }
+        if i != 2 || root.header: Label {
+            x: 0px; width: parent.width; height: parent.height;
+            text: value + (root.header && root.sort-column == parent.column ? (root.reverse ? " ↓" : " ↑") : "");
+            horizontal-alignment: i >= 3 ? right : left;
+            font-size: 12px;
+            font-family: !root.header && i >= 3 ? "Consolas" : "Microsoft YaHei UI";
+            color: root.header ? (root.sort-column == parent.column ? Theme.accent : Theme.muted)
+                : root.highlighted ? white : i == 1 ? Theme.muted : Theme.ink;
+        }
+        if root.header: TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.sort(parent.column); }
+        }
+    }
+}
+export component ConnectionTable inherits Rectangle {
+    in property <[ConnectionRow]> items;
+    in property <bool> english;
+    in-out property <string> filter;
+    in-out property <int> sort-column;
+    in-out property <bool> reverse;
+    in-out property <string> current;
+    in-out property <int> current-index;
+    callback selected();
+    changed current-index => {
+        if root.current-index >= 0 {
+            if root.current-index * 30px < -list.viewport-y {
+                list.viewport-y = -root.current-index * 30px;
+            } else if (root.current-index + 1) * 30px > list.height - list.viewport-y {
+                list.viewport-y = list.height - (root.current-index + 1) * 30px;
+            }
+        }
+    }
+    callback command(string);
+    background: Theme.surface;
+    border-radius: 8px;
+    border-color: Theme.line;
+    border-width: 1px;
+    VerticalLayout {
+        padding: 1px;
+        HorizontalLayout {
+            height: 42px; padding-top: 7px; padding-bottom: 7px;
+            padding-left: 10px; padding-right: 10px; spacing: 7px;
+            Rectangle {
+                width: 310px; border-radius: 6px;
+                background: Theme.light ? #15233912 : #080e1c55;
+                HorizontalLayout {
+                    padding: 2px; spacing: 2px;
+                    for route[i] in ["","proxy","direct","reject","subnet"]: Rectangle {
+                        border-radius: 4px;
+                        horizontal-stretch: 1;
+                        background: root.filter == route ? (Theme.light ? #ffffff : #2563eb) : tab.has-hover ? Theme.hover : transparent;
+                        Label {
+                            text: (root.english ? ["All","Proxy","Direct","Reject","Subnet"] : ["全部","代理","直连","拒绝","子网"])[i];
+                            horizontal-alignment: center; font-size: 12px;
+                            color: root.filter == route ? Theme.ink : Theme.muted; font-weight: root.filter == route ? 600 : 400;
+                        }
+                        tab := TouchArea { mouse-cursor: pointer; clicked => { root.filter = route; } }
+                    }
+                }
+            }
+            Rectangle {}
+            Label { width: 78px; horizontal-alignment: right; text: root.items.length + (root.english ? " flows" : " 条连接"); color: Theme.muted; font-size: 12px; }
+            Action { width: 76px; icon: @image-url("../icons/copy.svg"); label: root.english ? "Copy" : "复制"; trigger => { root.command("copy-flow"); } }
+            Action { width: 118px; icon: @image-url("../icons/trash-2.svg"); label: root.english ? "Clear closed" : "清空已断开"; trigger => { root.command("clear-closed"); } }
+        }
+        Rectangle {
+            height: 30px;
+            background: Theme.light ? #0b3c740d : #e0ecff0f;
+            Columns {
+                width: list.visible-width;
+                header: true; sort-column: root.sort-column; reverse: root.reverse;
+                values: root.english ? ["Target","Process","Route","Setup","Down/s","Up/s","Total","Age"] : ["目标","进程","策略","建连","下行 / 秒","上行 / 秒","累计","时长"];
+                sort(i) => { root.reverse = root.sort-column == i ? !root.reverse : i >= 2 && i <= 6; root.sort-column = i; }
+            }
+        }
+        list := ListView {
+            for entry[index] in root.items: Rectangle {
+                height: 30px;
+                private property <bool> highlighted: entry.uid == root.current;
+                opacity: entry.closed && !self.highlighted ? 0.65 : 1;
+                background: self.highlighted ? #245da2 : touch.has-hover ? Theme.hover : [transparent,#38bdf815,#38bdf82b,#f59e0b22,#f59e0b3d][entry.heat];
+                Columns {
+                    route: entry.route; english: root.english; highlighted: parent.highlighted;
+                    values: [entry.destination,entry.process,entry.route,entry.delay,entry.down,entry.up,entry.total,entry.duration];
+                }
+                Rectangle { height: 1px; y: parent.height - 1px; background: Theme.light ? #102e5112 : #ffffff0f; }
+                touch := TouchArea {
+                    clicked => { root.current = entry.uid; root.current-index = index; root.selected(); }
+                    double-clicked => { root.current = entry.uid; root.command("copy-flow"); }
+                }
+            }
+        }
+        if root.current-index >= 0 && root.current-index < root.items.length: Rectangle {
+            height: 32px;
+            Rectangle { y: 0px; height: 1px; background: Theme.line; }
+            Label {
+                x: 8px; width: parent.width - 16px; height: parent.height;
+                text: root.items[root.current-index].process + "   ·   " + root.items[root.current-index].destination;
+                font-size: 12px;
+            }
+        }
+    }
+    if root.items.length == 0: Label {
+        text: root.english ? "No matching connections" : "暂无匹配连接";
+        color: Theme.muted; horizontal-alignment: center;
+    }
+}

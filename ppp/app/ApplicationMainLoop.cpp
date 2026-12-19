@@ -100,7 +100,7 @@ static bool WriteRuntimeStatsLine(
         return false;
     }
 
-    const std::string json = ppp::app::runtime::SerializeRuntimeStats(sample);
+    const std::string json = ppp::app::runtime::SerializeRuntimeStats(sample, path == "stdout");
     if (json.empty()) {
         return false;
     }

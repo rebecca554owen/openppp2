@@ -46,7 +46,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("files: release-assets/*", self.workflow)
         self.assertIn("fail_on_unmatched_files: true", self.workflow)
 
-    def test_release_requires_exact_33_asset_matrix(self):
+    def test_release_requires_exact_34_asset_matrix(self):
         start = self.workflow.index("required_package_assets=(")
         end = self.workflow.index("\n          )", start)
         manifest = self.workflow[start:end]
@@ -80,11 +80,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
         expected.extend((
             "openppp2-windows-x64-Release.zip",
             "openppp2-windows-ARM64-Release.zip",
+            "openppp2-slint-windows-x64.zip",
         ))
 
-        self.assertEqual(len(expected), 33)
+        self.assertEqual(len(expected), 34)
         self.assertEqual(actual, expected)
-        self.assertIn("exactly 33 assets", self.workflow)
+        self.assertIn("exactly 34 assets", self.workflow)
         self.assertIn("Required release package is missing or empty", self.workflow)
         self.assertIn("Expected exactly ${#required_package_assets[@]} package assets", self.workflow)
 
@@ -111,8 +112,31 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('ARTIFACT="openppp2-linux-amd64${{ matrix.suffix }}.zip"', workflows["build-linux-amd64.yml"])
         self.assertIn('ARTIFACT="openppp2-linux-amd64-debian10.zip"', workflows["build-linux-amd64.yml"])
         self.assertIn('ARTIFACT="openppp2-linux-amd64-asan.zip"', workflows["build-linux-amd64.yml"])
-        self.assertIn('"openppp2-windows-${{ matrix.platform }}-${{ matrix.configuration }}.zip"', workflows["build-windows-x64.yml"])
+        self.assertIn("$suffix = if ($isCandidate) { '-rc-kernel' } else { '' }", workflows["build-windows-x64.yml"])
+        self.assertIn('"openppp2-windows-${{ matrix.platform }}-${{ matrix.configuration }}$suffix.zip"', workflows["build-windows-x64.yml"])
         self.assertIn('"openppp2-windows-${{ matrix.platform }}-${{ matrix.configuration }}.zip"', workflows["build-windows-arm64.yml"])
+
+    def test_slint_requires_trusted_exact_sha_and_named_artifact(self):
+        step = self.workflow.split("Require and verify the Slint Windows x64 candidate", 1)[1]
+        step = step.split("Prepare release assets and checksums", 1)[0]
+        self.assertIn('--branch main --commit="$RELEASE_SHA"', step)
+        self.assertIn("--json headSha,headBranch,conclusion", step)
+        self.assertIn('"$run_branch" != main', step)
+        self.assertIn('"$run_sha" != "$RELEASE_SHA"', step)
+        self.assertIn('"$conclusion" != success', step)
+        self.assertEqual(step.count("gh run download"), 1)
+        self.assertIn("--name openppp2-slint-windows-x64-candidate", step)
+        self.assertIn("tools/verify_windows_slint_release.py", step)
+        self.assertEqual(self.workflow.count("git merge-base --is-ancestor"), 2)
+
+    def test_reviewed_notes_precede_upload_without_changing_release_asset_contract(self):
+        self.assertIn("tools/prepare_reviewed_release_notes.py", self.workflow)
+        self.assertIn("body_path: reviewed-release-body.md", self.workflow)
+        self.assertIn("generate_release_notes: true", self.workflow)
+        self.assertIn("ASan archives are diagnostic builds", self.workflow)
+        self.assertIn("exactly 34 assets", self.workflow)
+        self.assertLess(self.workflow.index("Prepare the reviewed release description"),
+                        self.workflow.index("Create draft release and upload verified assets"))
 
     def test_asan_archives_are_retained_and_labeled_diagnostic(self):
         self.assertIn("-name '*.zip'", self.workflow)

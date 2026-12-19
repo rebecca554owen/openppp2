@@ -11,15 +11,21 @@ on:
   pull_request:
     branches: [main, codex/runtime-ui-lifecycle-integration]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      portable_candidate:
+        type: boolean
+        default: false
 
 concurrency:
-  group: build-windows-x64-${{ github.event.pull_request.number || github.ref }}
+  group: build-windows-x64-${{ github.event.pull_request.number || github.ref }}-${{ inputs.portable_candidate || false }}
   cancel-in-progress: true
 
 env:
   VCPKG_DEFAULT_TRIPLET: x64-windows-static
   VCPKG_BINARY_SOURCES: clear;x-gha,readwrite
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  PORTABLE_CANDIDATE: ${{ inputs.portable_candidate || false }}
 
 jobs:
   build:
@@ -132,21 +138,27 @@ jobs:
             if (Test-Path $src) { Copy-Item $src $artifactDir -Force }
           }
 
-          foreach ($f in @(
-            'appsettings.json', 'cacert.pem', 'cacert.sha256',
-            'dns-rules.txt', 'firewall-rules.txt', 'ip.txt',
-            'cmcc.txt', 'starrylink.net.key', 'starrylink.net.pem'
-          )) {
+          $isCandidate = $env:PORTABLE_CANDIDATE -eq 'true'
+          $dataFiles = @('cacert.pem', 'cacert.sha256', 'dns-rules.txt',
+                         'firewall-rules.txt', 'ip.txt', 'cmcc.txt')
+          if ($isCandidate) {
+            Set-Content -LiteralPath (Join-Path $artifactDir 'kernel-source-sha.txt') -Value (git rev-parse HEAD) -Encoding ascii
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot record kernel source revision' }
+          } else {
+            $dataFiles += @('appsettings.json', 'starrylink.net.key', 'starrylink.net.pem')
+          }
+          foreach ($f in $dataFiles) {
             $src = Join-Path $env:GITHUB_WORKSPACE $f
             if (Test-Path $src) { Copy-Item $src $artifactDir -Force }
           }
 
-          $zip = "openppp2-windows-${{ matrix.platform }}-${{ matrix.configuration }}.zip"
+          $suffix = if ($isCandidate) { '-rc-kernel' } else { '' }
+          $zip = "openppp2-windows-${{ matrix.platform }}-${{ matrix.configuration }}$suffix.zip"
           if (Test-Path $zip) { Remove-Item $zip -Force }
           Compress-Archive -Path (Join-Path $artifactDir '*') -DestinationPath $zip -Force
 
       - uses: actions/upload-artifact@v4
         with:
-          name: openppp2-windows-${{ matrix.platform }}-${{ matrix.configuration }}
-          path: openppp2-windows-${{ matrix.platform }}-${{ matrix.configuration }}.zip
+          name: openppp2-windows-${{ matrix.platform }}-${{ matrix.configuration }}${{ inputs.portable_candidate && '-rc-kernel' || '' }}
+          path: openppp2-windows-${{ matrix.platform }}-${{ matrix.configuration }}${{ inputs.portable_candidate && '-rc-kernel' || '' }}.zip
           if-no-files-found: error

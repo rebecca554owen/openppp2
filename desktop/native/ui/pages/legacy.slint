@@ -1,0 +1,46 @@
+import { Label, Theme, Action } from "../tokens.slint";
+import { TextEdit } from "std-widgets.slint";
+
+export struct LegacyFields {
+    bypass: string,
+    dns: string,
+    routes: string,
+    peers: string,
+    geo: string,
+}
+
+export component LegacyEditor inherits Rectangle {
+    in-out property <LegacyFields> fields;
+    in property <bool> english;
+    in property <bool> policy-enabled;
+    private property <int> tab;
+    VerticalLayout {
+        spacing: 6px;
+        Rectangle { height: 1px; background: Theme.line; }
+        HorizontalLayout {
+            height: 30px; spacing: 3px; alignment: start;
+            for caption[i] in root.english ? ["Bypass", "DNS", "Routes", "Peers", "GeoIP / GeoSite"] : ["直连", "DNS", "路由", "Peer 前缀", "GeoIP / GeoSite"]: Action {
+                label: caption;
+                selected: root.tab == i;
+                trigger => { root.tab = i; }
+            }
+        }
+        if root.policy-enabled: Label {
+            height: 28px;
+            color: Theme.muted;
+            text: root.english ? "Routing policy active · legacy routing inactive" : "分流策略已启用，传统路由当前不生效";
+        }
+        Label {
+            height: 20px;
+            color: Theme.muted;
+            text: root.english
+                ? ["Direct IP addresses / CIDR · one per line", "DNS rules · one per line", "Routes · JSON array", "Peer prefixes · JSON array", "GeoIP / GeoSite · JSON object"][root.tab]
+                : ["直连 IP 地址 / CIDR · 每行一条", "DNS 规则 · 每行一条", "路由 · JSON 数组", "Peer 前缀路由 · JSON 数组", "GeoIP / GeoSite · JSON 对象"][root.tab];
+        }
+        if root.tab == 0: TextEdit { read-only: root.policy-enabled; text: root.fields.bypass; edited(v) => {root.fields.bypass = v;} }
+        if root.tab == 1: TextEdit { read-only: root.policy-enabled; text: root.fields.dns; edited(v) => {root.fields.dns = v;} }
+        if root.tab == 2: TextEdit { read-only: root.policy-enabled; text: root.fields.routes; edited(v) => {root.fields.routes = v;} }
+        if root.tab == 3: TextEdit { read-only: root.policy-enabled; text: root.fields.peers; edited(v) => {root.fields.peers = v;} }
+        if root.tab == 4: TextEdit { read-only: root.policy-enabled; text: root.fields.geo; edited(v) => {root.fields.geo = v;} }
+    }
+}

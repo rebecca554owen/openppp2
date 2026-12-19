@@ -95,7 +95,7 @@ pub fn policy_supported(version: &str) -> Option<bool> {
 }
 
 #[cfg(windows)]
-fn file_version(path: &Path) -> Option<String> {
+pub(crate) fn file_version(path: &Path) -> Option<String> {
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "version")]
@@ -147,7 +147,7 @@ fn file_version(path: &Path) -> Option<String> {
     }
 }
 #[cfg(not(windows))]
-fn file_version(_: &Path) -> Option<String> {
+pub(crate) fn file_version(_: &Path) -> Option<String> {
     None
 }
 

@@ -290,6 +290,41 @@ Run these from the stated directories when changing those components:
 
 Some commands require their platform SDK/toolchain; do not treat a missing local SDK as a runtime failure.
 
+### Windows Slint client
+
+Use Windows Cargo from the repository root. When building from a WSL share,
+set `CARGO_TARGET_DIR` to a local Windows directory for MSVC and incremental locks.
+
+```powershell
+cargo test --locked --manifest-path desktop/core/Cargo.toml
+cargo test --locked --manifest-path desktop/client/src-tauri/Cargo.toml
+cargo test --locked --manifest-path desktop/native/Cargo.toml
+cargo build --locked --profile native --manifest-path desktop/native/Cargo.toml
+```
+
+The size-optimized executable is under `desktop/target/native` or
+`$env:CARGO_TARGET_DIR/native`. With all desktop clients stopped, start
+`openppp2-native.exe --smoke` to exercise window creation, hiding at 6 seconds,
+reopening at 11 seconds and exit at 16 seconds. Record private bytes, CPU
+and exit status. Keep this run separate from connected measurements.
+
+For an explicitly authorized Windows proxy test, build the same target with
+`--features live-test`, set `OPENPPP2_TEST_KERNEL` to an absolute trusted kernel
+path and `OPENPPP2_TEST_NODE` to a saved manual node name. Check that ports
+38421 and 38422 are free. Run with `--live` only when no session is active.
+The isolated preferences disable automatic system proxy changes. Confirm
+HTTP success using an explicit loopback proxy request, sample both processes
+and verify exit after 36 seconds. Never distribute the live-test build.
+See [the acceptance checklist](../../desktop/desktop_native_slint_plan.md).
+
+With `OPENPPP2_TEST_KERNEL` set to the trusted Windows executable, exercise
+the DNS and routing editor model against a temporary policy workspace.
+The test runs offline policy init, check and explain without opening a tunnel.
+
+```powershell
+cargo test --locked --manifest-path desktop/native/Cargo.toml -- --ignored kernel_accepts_dns_form
+```
+
 ## Root CMake test-related options
 
 All of these options default to `OFF`:

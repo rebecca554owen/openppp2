@@ -1,0 +1,26 @@
+[package]
+name = "openppp2-native"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[features]
+live-test = []
+
+[dependencies]
+openppp2-client-core = { path = "../core" }
+slint = { version = "1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
+serde_json = "1"
+arboard = { version = "3", default-features = false }
+rfd = "0.15"
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = "0.24"
+windows-sys = { version = "0.61", features = ["Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
+
+[build-dependencies]
+slint-build = "1"
+winresource = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
