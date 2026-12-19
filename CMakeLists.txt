@@ -234,6 +234,7 @@ OPTION(ENABLE_VMUX_CHURN_TEST "Build the root-linked VMUX carrier churn test" OF
 OPTION(ENABLE_VMUX_RECEIVE_SEMANTICS_TEST "Build the root-linked VMUX receive-semantics test" OFF)
 OPTION(ENABLE_VMUX_CARRIER_LIVENESS_TEST "Build the root-linked VMUX carrier-liveness test" OFF)
 OPTION(ENABLE_VMUX_FIN_DSN_TEST "Build the root-linked VMUX end-of-stream DSN test" OFF)
+OPTION(ENABLE_VMUX_ACK_TRACKER_CAP_RECLAIM_TEST "Build the root-linked VMUX ACK tracker cap reclaim test" OFF)
 OPTION(ENABLE_COVERAGE "Enable LLVM source coverage instrumentation" OFF)
 SET(ENABLE_XTCP_DEFAULT OFF)
 IF(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
@@ -760,6 +761,18 @@ IF(ENABLE_VMUX_FIN_DSN_TEST)
             "-Wl,--exclude-libs,ALL")
     ENDIF()
     ADD_TEST(NAME vmux_fin_dsn_test COMMAND vmux_fin_dsn_test)
+ENDIF()
+
+IF(ENABLE_VMUX_ACK_TRACKER_CAP_RECLAIM_TEST)
+    ENABLE_TESTING()
+    ADD_EXECUTABLE(vmux_ack_tracker_cap_reclaim_test
+        tests/cpp/vmux_ack_tracker_cap_reclaim_test.cpp)
+    TARGET_LINK_LIBRARIES(vmux_ack_tracker_cap_reclaim_test openppp2_lib)
+    IF(PLATFORM_SYSTEM_LINUX)
+        TARGET_LINK_OPTIONS(vmux_ack_tracker_cap_reclaim_test PRIVATE
+            "-Wl,--exclude-libs,ALL")
+    ENDIF()
+    ADD_TEST(NAME vmux_ack_tracker_cap_reclaim_test COMMAND vmux_ack_tracker_cap_reclaim_test)
 ENDIF()
 
 
