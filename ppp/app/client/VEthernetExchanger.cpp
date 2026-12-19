@@ -79,6 +79,23 @@ typedef ppp::transmissions::ISslWebsocketTransmission               ISslWebsocke
 namespace ppp {
     namespace app {
         namespace client {
+
+        bool IsLoopbackServerDestination(
+            const std::shared_ptr<ppp::configurations::AppConfiguration>& configuration) noexcept {
+            if (!configuration || configuration->client.server.empty()) {
+                return false;
+            }
+            const ppp::string& url = configuration->client.server;
+            static constexpr const char* loopback_markers[] = {
+                "://127.", "://localhost", "://[::1]", "://[0:0:0:0:0:0:0:1]",
+            };
+            for (const char* marker : loopback_markers) {
+                if (url.find(marker) != ppp::string::npos) {
+                    return true;
+                }
+            }
+            return false;
+        }
             using ppp::telemetry::Level;
             using ppp::app::protocol::SessionResumeAction;
             using ppp::app::protocol::SessionResumeCandidateBinding;
@@ -809,6 +826,11 @@ namespace ppp {
                     !initiator.TakeNoiseResult(result) ||
                     !transmission->InstallNoiseAuthenticatedCarrierBinding(
                         std::move(result))) {
+                    return fail(ppp::diagnostics::ErrorCode::SessionAuthFailed);
+                }
+                // v2.2.0: acknowledgement fully received and verified in the
+                // legacy encoding; install the AEAD record protectors (now section 9).
+                if (!transmission->InstallRecordProtectorsFromHandshake()) {
                     return fail(ppp::diagnostics::ErrorCode::SessionAuthFailed);
                 }
                 return true;
@@ -1964,7 +1986,28 @@ namespace ppp {
                     // advertisement, fails to decode it and drops the
                     // connection, which leaves the mux without any link.
                     const AppConfigurationPtr configuration = GetConfiguration();
-                    if (configuration && ShouldRunClientTransportAuth(
+                    if (configuration) {
+                        // v2.2.0 strict transport-auth: an asymmetric
+                        // configuration fails the child connection instead of
+                        // silently falling back to the unauthenticated legacy
+                        // data path.  Loopback destinations are exempt (the
+                        // server advertises no capability for loopback ingress).
+                        const auto kind = transmission->GetAuthenticatedCarrierKind();
+                        const bool loopback_destination = IsLoopbackServerDestination(configuration);
+                        if (!loopback_destination &&
+                            (kind == ppp::transmissions::AuthenticatedCarrierKind::Tcp ||
+                             kind == ppp::transmissions::AuthenticatedCarrierKind::WebSocket) &&
+                            configuration->client.transport_auth.enabled !=
+                                transmission->PeerEnablesTransportAuthV1()) {
+                            ppp::telemetry::Count("client.transport_auth.strict_reject", 1);
+                            ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "client_exchanger",
+                                "child transport-auth mismatch: local_enabled=%d peer_enables=%d; failing connection",
+                                configuration->client.transport_auth.enabled ? 1 : 0,
+                                transmission->PeerEnablesTransportAuthV1() ? 1 : 0);
+                            noerror = false;
+                        }
+                    }
+                    if (noerror && configuration && ShouldRunClientTransportAuth(
                             transmission->GetAuthenticatedCarrierKind(),
                             configuration->client.transport_auth.enabled,
                             transmission->PeerSupportsTransportAuthV1(),
@@ -2273,6 +2316,36 @@ namespace ppp {
                             SessionResumeNegotiationResult negotiation =
                                 SessionResumeNegotiationResult::Fresh;
                             established = transmission->HandshakeServer(y, GetId(), true);
+                            if (established) {
+                                // v2.2.0 strict transport-auth: an asymmetric
+                                // configuration (local enabled != peer enabled)
+                                // is a misconfiguration; fail the session instead
+                                // of silently falling back to the unauthenticated
+                                // legacy data path.
+                                //
+                                // Loopback destination is exempt: the server
+                                // deliberately advertises no transport-auth
+                                // capability for loopback ingress (the policy
+                                // bit is masked in InternalHandshakeClient), so
+                                // requiring symmetry against a loopback server
+                                // would reject every local session.
+                                const auto kind = transmission->GetAuthenticatedCarrierKind();
+                                const bool loopback_destination = IsLoopbackServerDestination(configuration);
+                                if (!loopback_destination &&
+                                    (kind == ppp::transmissions::AuthenticatedCarrierKind::Tcp ||
+                                     kind == ppp::transmissions::AuthenticatedCarrierKind::WebSocket) &&
+                                    configuration->client.transport_auth.enabled !=
+                                        transmission->PeerEnablesTransportAuthV1()) {
+                                    ppp::telemetry::Count("client.transport_auth.strict_reject", 1);
+                                    ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "client_exchanger",
+                                        "transport-auth mismatch: local_enabled=%d peer_enables=%d; failing session",
+                                        configuration->client.transport_auth.enabled ? 1 : 0,
+                                        transmission->PeerEnablesTransportAuthV1() ? 1 : 0);
+                                    ppp::diagnostics::SetLastErrorCode(
+                                        ppp::diagnostics::ErrorCode::SessionAuthFailed);
+                                    established = false;
+                                }
+                            }
                             if (established && ShouldRunClientTransportAuth(
                                     transmission->GetAuthenticatedCarrierKind(),
                                     configuration->client.transport_auth.enabled,

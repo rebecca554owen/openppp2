@@ -265,6 +265,7 @@ jobs:
           cp build-provenance.txt release-assets/build-provenance.txt
           cat > release-assets/RELEASE-NOTES.txt <<'NOTES'
           ASan archives are diagnostic builds for debugging and sanitizer analysis. They are not production binaries; use the matching non-ASan platform archive for normal use.
+          Transport-auth upgrade note (v2.2.10+): when transport-auth is enabled, upgrade both peers at the same time. v2.2.10 installs the authenticated AEAD record layer; older peers do not, so a mixed-version transport-auth session fails at the first frame.
           NOTES
           (
             cd release-assets
@@ -320,7 +321,10 @@ jobs:
           name: ${{ inputs.title }}
           prerelease: ${{ inputs.prerelease }}
           draft: true
-          body: ASan archives are diagnostic builds for debugging and sanitizer analysis. They are not production binaries; use the matching non-ASan platform archive for normal use.
+          body: |
+            ASan archives are diagnostic builds for debugging and sanitizer analysis. They are not production binaries; use the matching non-ASan platform archive for normal use.
+
+            Transport-auth upgrade note (v2.2.10+): when transport-auth is enabled, upgrade both peers at the same time. v2.2.10 installs the authenticated AEAD record layer; older peers do not, so a mixed-version transport-auth session fails at the first frame.
           files: release-assets/*
           generate_release_notes: true
           fail_on_unmatched_files: true
