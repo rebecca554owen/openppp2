@@ -65,6 +65,13 @@ public:
     }
 
     int count() const noexcept { return static_cast<int>(entries_.size()); }
+
+    /**
+     * @brief The running XOR block (2-byte length prefix + frame bytes).
+     * @details Used to rebuild the parity of a group whose covered entries
+     *          changed (a flow was released while the group was pending).
+     */
+    const std::vector<std::uint8_t>& parity() const noexcept { return parity_; }
     std::uint64_t first_add_tick() const noexcept { return first_add_tick_; }
     const std::vector<MuxFecFrameId>& entries() const noexcept { return entries_; }
 
@@ -114,6 +121,60 @@ private:
     std::vector<std::uint8_t>  parity_;     ///< Running XOR block (2-byte length prefix + frame bytes, zero-padded).
     std::uint64_t              first_add_tick_ = 0;
 };
+
+/**
+ * Rebuild the parity block over an explicit set of frames.
+ * @details A pending group's parity covers every entry of the group, so a
+ *          group whose covered entry leaves (its flow was released) cannot
+ *          use the old parity any more: it has to be recomputed over the
+ *          frames that are left.
+ * @param ids Covered (connection_id, sequence) pairs.
+ * @param frames Frame bytes aligned with @p ids; a null frame marks a frame
+ *        that was never received, and the parity cannot be rebuilt then.
+ * @param lengths Frame lengths aligned with @p ids.
+ * @param parity Output: the rebuilt parity block.
+ * @return true when the parity was rebuilt.
+ */
+inline bool MuxFecBuildParity(const std::vector<MuxFecFrameId>& ids,
+    const std::vector<const std::uint8_t*>& frames,
+    const std::vector<int>& lengths,
+    std::vector<std::uint8_t>& parity) noexcept {
+    parity.clear();
+    if (ids.empty() || ids.size() != frames.size() || ids.size() != lengths.size()) {
+        return false;
+    }
+
+    MuxFecEncoder encoder;
+    encoder.Reset(0);
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        if (nullptr == frames[i] || lengths[i] < 0) {
+            return false;
+        }
+        encoder.Add(ids[i].connection_id, ids[i].sequence, frames[i], lengths[i]);
+    }
+
+    parity = encoder.parity();
+    return !parity.empty();
+}
+
+/**
+ * @brief Decides whether a cached frame may be evicted.
+ * @details The parity of a group arrives AFTER the frames it covers, so a
+ *          frame that no parity has covered yet may still be needed by a
+ *          parity that is on its way. Such a frame is protected until the
+ *          parity window has passed. A frame that a pending group already
+ *          holds is evictable: the group keeps its own copy of it.
+ * @param referenced The frame is held by a pending group.
+ * @param age_ms How long ago the frame arrived.
+ * @param horizon_ms The parity-pending window.
+ * @return true when the frame may be evicted.
+ */
+inline bool MuxFecFrameEvictable(bool referenced, uint64_t age_ms, uint64_t horizon_ms) noexcept {
+    if (!referenced && age_ms < horizon_ms) {
+        return false; // A pending parity may still cover this frame.
+    }
+    return true;
+}
 
 /** Decoded view of one received cmd_fec payload. */
 struct MuxFecFrameView final {

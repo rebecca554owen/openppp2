@@ -81,6 +81,37 @@ flow_v2 的 400ms 缺口超时 `fail_flow`(杀单条逻辑流)或 compat 的整�
   不附带完成回调(原回调已在首发时按既有语义触发)。
 - **降级**:单帧重传次数超过 `mux.reliability.rtx.max_attempts`(默认 8)或重传缓冲超限 →
   与既有缺口策略一致:flow_v2 `fail_flow`,compat `close_exec` 重建会话。
+- **FEC 分组按连接**:发送侧为**每个 connection_id 各维护一个组**,组内只含该连接的帧。
+  组满 K 帧即**立即封组**(构建奇偶载荷并排队),组大小恒为 K;未满组按
+  `mux.fec.flush`(默认 20ms)补发。按连接分组的意义:释放一条流只影响它自己的组,
+  不会让覆盖其他流的组失去单丢恢复能力。
+  代价:奇偶帧的开销从"会话级 1/K"变成"每连接 1/K"。
+- **单帧组不发奇偶(已知限制)**:一个连接在一个补发窗口(`mux.fec.flush`,默认 20ms)内
+  只发出 1 帧时,这一帧没有奇偶覆盖,**只由重传兜底**。受影响的是"零星小帧"的流量:
+  按连接分组后,一条连接在窗口内只有 1 帧就不成组,哪怕同一会话里别的连接帧量很大。
+  之所以不做:单帧组的奇偶就是该帧的逐字节副本,带宽开销 100%,而这 1 帧本来就由
+  重传覆盖——为了 1 帧的即时恢复付出一倍的字节不划算(组内 ≥2 帧时奇偶只占 1/2~1/K)。
+  代价:这类帧丢包后要等一次重传(一个 RTT + 重传调度),而不是本地恢复;
+  长连接与批量流量(K 帧成组)不受影响。当前没有配置开关能覆盖这类流量:
+  调小 `mux.fec.flush` 只是缩短窗口(单帧仍然不成组),把 `mux.fec.group` 设为 1
+  也会被单帧组规则丢弃。要覆盖它只能放开单帧组规则,代价是 100% 字节开销。
+- **半关流的发送侧保护**:对端发 FIN 只结束**它**的发送方向,本端可能还有整个响应要发
+  (本端 socket 仍可写,写侧只在本地关闭时才封)。因此半关时保留该流的**重传缓冲**与
+  **发送侧 FEC 组**,让响应帧继续受保护。
+  判定收敛在一个纯函数 `MuxKeepFlowSendProtection`(`ppp/app/mux/MuxFlowReleasePolicy.h`):
+  流失败 → 释放;其余(对端半关)→ 保留。
+  本地关闭(`release_connection`)走的是另一条规则:在途帧的序号已经用掉,
+  丢掉重传缓冲会在对端的序号空间留洞,所以**发送侧保护同样保留**,随对端的 ACK
+  或重传预算耗尽而释放(发送侧 FEC 组在下一个封组 tick 后从组表删除)。
+  接收侧的 FEC 缓存与待恢复组照常清理(对端不会再发数据)。接收侧半关时
+  `seq > last_dsn` 的帧仍然按 `closed_flows_` 丢弃且不回 ACK,既有语义不变。
+- **发送组配额**:每连接的组在封组后立即从组表删除,配额
+  (`PPP_MUX_FEC_MAX_GROUPS=64`)只统计**当前有帧在途**的连接;空闲下来的旧连接不占配额,
+  否则 64 条先后流经的连接就会让会话后半程的 FEC 对新连接永久失效。
+- **组大小受协议限制**:`cmd_fec` 的 entry 计数是 1 字节,一组最多 255 帧
+  (`PPP_MUX_FEC_MAX_GROUP`)。`mux.fec.group` 超过该值时在配置加载处夹到 255。
+  封组时若奇偶载荷构建失败,组立即清空并计 `mux.fec.encode.failed`,
+  绝不把编码器卡死在一组永远发不出去的帧上。
 
 ## 6. 接收侧状态机
 
@@ -95,9 +126,22 @@ flow_v2 的 400ms 缺口超时 `fail_flow`(杀单条逻辑流)或 compat 的整�
 - **gap 超时放宽**:可靠性生效时 flow_v2 的 400ms 与 compat 的全局缺口超时改用
   `mux.reliability.gap.timeout`(默认 3000ms),让重传先填洞;超时仍是最终兜底。
 - **FEC 恢复**:接收侧按组缓存(`PPP_MUX_FEC_WINDOW_GROUPS=64` 组上限)+
-  最近数据帧缓存(`PPP_MUX_FEC_CACHE_BYTES=4 MiB` 字节上限,FIFO 驱逐);
+  最近数据帧缓存(`PPP_MUX_FEC_CACHE_BYTES=4 MiB` 字节上限);
   组内恰好缺 1 帧且其余齐 → XOR 恢复、校验头 (cmd/cid/seq) 后按正常路径注入投递;
   缺 ≥2 帧放弃该组,交给 ACK/重传。
+- **组大小按协议上限解析**(`PPP_MUX_FEC_MAX_GROUP=255`),不按本地 K 派生:
+  对端用不同的组大小时,对端合法建出的组不能被当畸形帧丢掉。
+- **缓存驱逐保护**:奇偶帧总是**晚于**它覆盖的数据帧到达,所以"还没等到奇偶"的帧
+  (比 `2×mux.fec.flush+100ms` 更新的、且尚未被任何待恢复组引用的帧)不参与驱逐;
+  已经被待恢复组引用的帧最先被驱逐(组自己留了一份副本);
+  软上限 4 MiB 之外还有 16 MiB 硬上限(`PPP_MUX_FEC_CACHE_HARD_BYTES`),
+  超过硬上限才强制丢弃最旧帧并计 `mux.fec.evict.forced`。
+- **流释放**:释放一条流时,待恢复组只摘掉该流的 entry,并按剩余 entry **重建奇偶**;
+  重建不了(组内有帧始终没到)才丢弃该组——不会再连坐覆盖其他流的整组。
+  接收侧的 FEC 缓存与组与 `keep_frames` 无关(它只保护重传缓冲),本地关闭流时照常清理。
+- **投递锁序**:恢复出来的帧在 `fec_rx_mutex_` **之外**投递:
+  投递会重入接收路径、可能释放流,并可能发 ACK(发 ACK 会排空发送路径并取编码器锁),
+  持锁投递会形成 `fec_rx_mutex_ → fec_encoder_mutex_` 的锁序边。
 
 ## 7. 配置与限界汇总
 
@@ -112,12 +156,15 @@ flow_v2 的 400ms 缺口超时 `fail_flow`(杀单条逻辑流)或 compat 的整�
 | `mux.reliability.ack.delay` | 10 ms | 延迟 ACK 等待 |
 | `mux.reliability.gap.timeout` | 3000 ms | 可靠性生效时的缺口兜底超时 |
 | `mux.fec.enabled` | false | XOR 奇偶 FEC 开关(带宽开销 1/K) |
-| `mux.fec.group` | 8 | 每组数据帧数 K |
+| `mux.fec.group` | 8 | 每组数据帧数 K(每连接一组;上限 255) |
 | `mux.fec.flush` | 20 ms | 未满组补发滞留 |
 
 硬编码限界(`ppp/stdafx.h`):ACK 8 块×24 区间、快速重传阈值 3、PTO [200,3000]ms、
-重传突发 32 帧/轮、维护 tick 10ms、FEC 组 64、FEC 缓存 4 MiB、FEC 单帧上限 60000
-(超大帧只做重传,保证奇偶帧不超过单帧载荷上限)。
+重传突发 32 帧/轮、维护 tick 10ms、FEC 组 64、FEC 缓存 4 MiB(硬上限 16 MiB)、
+FEC 单帧上限 60000(超大帧只做重传,保证奇偶帧不超过单帧载荷上限)、
+FEC 组 entry 上限 255(协议)、每连接发送组 64(只统计在途帧的组)、
+待发奇偶载荷 256(字节预算 8 MiB;一个 tick 内所有连接封的组都必须排得下,
+否则被丢的奇偶会让那一组当场失去单丢恢复能力)。
 
 ## 8. 与既有机制的关系
 
@@ -132,7 +179,16 @@ flow_v2 的 400ms 缺口超时 `fail_flow`(杀单条逻辑流)或 compat 的整�
 - `tests/cpp/`:`vmux_ack_tracker_test`(区间合并/上限/回绕/编解码/畸形拒绝)、
   `vmux_retransmit_buffer_test`(登记/释放/快速重传候选/PTO 扫描/字节上限)、
   `vmux_fec_codec_test`(成组/单丢失恢复字节级一致/双丢失拒绝/畸形拒绝)、
+  `vmux_fec_group_bounds_test`(组大小协议上限、按连接成组、奇偶重建、投递锁序、
+  流释放不清其他流的组、发送失败计数、陈旧恢复计数、`cmd_fec` 携带 linklayer)、
+  `mux_fec_encoder_lock_contract_test`(编码器锁序:封组与 flush 不得持锁跨 post)、
+  `vmux_flow_half_close_protection_test`(半关流的发送侧保护:判定策略、重传缓冲
+  与 FEC 编解码层面的运行时用例、两条释放路径的源码契约)、
   `vmux_reliability_negotiation_test`(协商矩阵与回落)。
+- **半关流保护的覆盖边界**:判定策略(`MuxKeepFlowSendProtection`)、重传缓冲与
+  FEC 编解码都是运行时用例;会话级接线(哪条释放路径问策略、把什么交给
+  `release_flow_reliability_state()`)只能是源码契约——独立测试套件无法实例化
+  `vmux_net` 会话,这一段没有运行时用例。
 - `benchmarks/vmux/`:`reliability-loss-{0.5,2,5}` 与 `fec-loss-2` 场景对照
   `carrier-loss` 基线(0.5%/2%/5% 丢包)。
 - 遥测:`mux.ack.{send,recv,malformed,unexpected}`、`mux.rtx.{send,fast,pto,exhausted,cap}`、

@@ -815,6 +815,11 @@ namespace ppp {
             if (config.mux.fec.group <= 0) {
                 config.mux.fec.group = PPP_MUX_FEC_GROUP;
             }
+            else if (config.mux.fec.group > PPP_MUX_FEC_MAX_GROUP) {
+                // The entry count of a parity group travels in one byte, so a
+                // group bigger than that cannot be encoded at all.
+                config.mux.fec.group = PPP_MUX_FEC_MAX_GROUP;
+            }
 
             if (config.mux.fec.flush <= 0) {
                 config.mux.fec.flush = PPP_MUX_FEC_FLUSH;
