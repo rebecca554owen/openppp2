@@ -25,6 +25,7 @@ export function subscriptionNotice(subscription) {
 
 export function createClientState() {
   return {
+    runtime: { kind: 'demo' },
     route: 'connection',
     connection: {
       status: 'connected',
@@ -40,10 +41,16 @@ export function createClientState() {
       txBytes: 215.5 * 1024 ** 2,
       qualityPercent: 99.2,
       qualityGrade: '优',
+      errorCount: 0,
+      successCount: 148,
       activeLinks: 4,
-      requestedLinks: 4,
+      muxActiveLinks: 4,
+      requestedMuxMode: 'compat',
+      effectiveMuxMode: 'compat',
+      tcpStack: 'xtcp',
       effectivePath: 'direct',
       p2pState: 'direct',
+      lastError: { code: 0, severity: '', retryable: false, userMessageKey: '', diagnosticDetail: '' },
       peers: [{ virtualIp: '10.8.0.7', state: 'direct', effectivePath: 'direct' }],
       tunIp: '10.8.0.2/24',
       gateway: '10.8.0.1',
@@ -97,8 +104,11 @@ export function createEmptyClientState() {
     },
     stats: {
       rxRateMbps: 0, txRateMbps: 0, rxBytes: 0, txBytes: 0,
-      qualityPercent: 0, qualityGrade: '', activeLinks: 0,
+      qualityPercent: 0, qualityGrade: '', errorCount: 0, successCount: 0, activeLinks: 0,
+      requestedMuxMode: '', effectiveMuxMode: '', muxActiveLinks: 0,
       effectivePath: '', p2pState: '', peers: [], tcpStack: '', tunIp: '', gateway: '', httpProxy: '', socksProxy: '',
+      physicalInterface: '', physicalGateway: '', hostDns: '', hasFlowTelemetry: false, connections: [],
+      lastError: { code: 0, severity: '', retryable: false, userMessageKey: '', diagnosticDetail: '' },
       multipath: null,
     },
     events: [],
@@ -111,7 +121,7 @@ export function createEmptyClientState() {
     networkOverrides: {}, history: [], kernel: null, administrator: false, proxyRecoveryPending: false, policyDir: '', policyEnabled: false,
     settings: {
       autostart: false, closeToTray: true, disconnectOnExit: true,
-      language: '简体中文', appearance: 'system', connectionMode: 'client', pppPath: '', autoSystemProxy: true,
+      language: '简体中文', appearance: 'dark', connectionMode: 'client', pppPath: '', autoSystemProxy: true,
     },
   }
 }
