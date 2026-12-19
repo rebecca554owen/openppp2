@@ -157,16 +157,32 @@ fn flow_rates_follow_ids_and_preserve_unavailable_counters() {
 }
 
 #[test]
+#[ignore = "subprocess fixture; invoked by streamed_stats_survive_immediate_exit"]
+fn native_streamed_stats_fixture() {
+    use std::io::Write as _;
+
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "startup").unwrap();
+    writeln!(stdout, "{}", stats_line(1000, 123, 456)).unwrap();
+    stdout.flush().unwrap();
+    std::process::exit(0);
+}
+
+#[test]
 fn streamed_stats_survive_immediate_exit() {
-    let sample = stats_line(1000,123,456);
-    #[cfg(windows)]
-    let spec = CommandSpec::new("powershell.exe", vec![
-        "-NoProfile".to_string(), "-Command".to_string(),
-        format!("Write-Output 'startup'; Write-Output '{sample}'; #"),
-        "--stats-json=stdout".to_string(),
-    ]);
-    #[cfg(unix)]
-    let spec = CommandSpec::new("sh", ["-c", "echo startup; echo \"$1\"", "--stats-json=stdout", &sample]);
+    // Keep the real stdout opt-in argument, but leave it after libtest's
+    // option terminator. The exact native fixture is the only matching test.
+    let spec = CommandSpec::new(
+        std::env::current_exe().unwrap(),
+        [
+            "--exact",
+            "native_streamed_stats_fixture",
+            "--ignored",
+            "--nocapture",
+            "--",
+            "--stats-json=stdout",
+        ],
+    );
     let (tx, rx) = mpsc::channel();
     let mut manager = ProcessManager::new(move |event| { let _ = tx.send(event); });
     manager.start(spec).unwrap();
