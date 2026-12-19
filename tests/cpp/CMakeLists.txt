@@ -692,6 +692,15 @@ openppp2_add_cpp_test(vmux_qa001_ack_malicious_test SOURCES
 openppp2_add_cpp_test(mux_transport_adapter_test SOURCES
     mux_transport_adapter_test.cpp)
 target_link_libraries(mux_transport_adapter_test PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+# The three vmux_skt callback slots are written on the client strand and read
+# on the mux strand: an unsynchronised copy or assign tears the std::function
+# and the torn handler jumps into a null invoker, which crashed the client.
+# Every copy, assign and take has to run under the event lock, and the handler
+# has to be invoked after the lock is released.
+openppp2_add_cpp_test(mux_skt_event_lock_contract_test SOURCES
+    mux_skt_event_lock_contract_test.cpp)
+target_compile_definitions(mux_skt_event_lock_contract_test PRIVATE
+    OPENPPP2_SOURCE_ROOT="${OPENPPP2_ROOT}")
 # The route-list fetch has to frame its body exactly: a truncated body would be
 # applied as if it were a complete route list, and that changes the routing
 # policy of the client.
