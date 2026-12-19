@@ -218,6 +218,7 @@ INCLUDE(cmake/Corocc.cmake)
 OPTION(ENABLE_P2P_RECOVERY_TESTS "Build isolated actual Exchanger recovery tests (test-only seams)" OFF)
 OPTION(ENABLE_P2P_V2_PRODUCTION "Enable authenticated P2P v2 production capability" ON)
 OPTION(ENABLE_VMUX_CHURN_TEST "Build the root-linked VMUX carrier churn test" OFF)
+OPTION(ENABLE_VMUX_PROFILE_BENCHMARK "Build the offline VMUX link profile benchmark" OFF)
 OPTION(ENABLE_VMUX_RECEIVE_SEMANTICS_TEST "Build the root-linked VMUX receive-semantics test" OFF)
 OPTION(ENABLE_COVERAGE "Enable LLVM source coverage instrumentation" OFF)
 SET(ENABLE_XTCP_DEFAULT OFF)
@@ -532,6 +533,12 @@ IF(PLATFORM_SYSTEM_WINDOWS)
 ENDIF()
 
 ADD_LIBRARY(openppp2_lib STATIC ${PPP_LIBRARY_SOURCES})
+
+# Do not enable unaccepted throughput experiments in release builds.
+OPTION(ENABLE_VMUX_SCHEDULER_EXPERIMENTS "Opt into unverified VMUX scheduler experiments (lab only)" OFF)
+IF(ENABLE_VMUX_SCHEDULER_EXPERIMENTS)
+    TARGET_COMPILE_DEFINITIONS(openppp2_lib PUBLIC OPENPPP2_VMUX_SCHEDULER_EXPERIMENTS=1)
+ENDIF()
 IF(ENABLE_P2P_V2_PRODUCTION)
     TARGET_COMPILE_DEFINITIONS(openppp2_lib PUBLIC OPENPPP2_P2P_V2_PRODUCTION=1)
 ELSE()
@@ -727,6 +734,15 @@ IF(ENABLE_VMUX_CHURN_TEST)
 ENDIF()
 
 
+IF(ENABLE_VMUX_PROFILE_BENCHMARK)
+    ADD_EXECUTABLE(vmux_profile_benchmark benchmarks/vmux/vmux_profile_benchmark.cpp)
+    TARGET_LINK_LIBRARIES(vmux_profile_benchmark openppp2_lib)
+    IF(PLATFORM_SYSTEM_LINUX)
+        TARGET_LINK_OPTIONS(vmux_profile_benchmark PRIVATE
+            "-Wl,--no-export-dynamic,--exclude-libs,libopenppp2_lib.a:libxtcp_static.a")
+    ENDIF()
+ENDIF()
+
 IF(ENABLE_VMUX_RECEIVE_SEMANTICS_TEST)
     ENABLE_TESTING()
     ADD_EXECUTABLE(vmux_receive_semantics_test
@@ -738,6 +754,9 @@ IF(ENABLE_VMUX_RECEIVE_SEMANTICS_TEST)
             "-Wl,--no-export-dynamic,--exclude-libs,libopenppp2_lib.a:libxtcp_static.a")
     ENDIF()
     ADD_TEST(NAME vmux_receive_semantics_test COMMAND vmux_receive_semantics_test)
+    ADD_TEST(NAME vmux_multipath_routing_test
+        COMMAND vmux_receive_semantics_test --multipath-routing)
+    SET_TESTS_PROPERTIES(vmux_multipath_routing_test PROPERTIES LABELS "mux;multipath;offline")
 ENDIF()
 
 IF(ENABLE_TESTS)

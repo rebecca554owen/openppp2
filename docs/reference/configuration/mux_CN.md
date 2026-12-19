@@ -93,7 +93,7 @@
 
 `mode` 支持 `auto`、`rules`、`behavior`。`window_ms` 是行为采样窗口，`min_samples` 是进入行为判断前需要观察的字节数，`hysteresis` 是分类置信度迟滞百分比。`rules` 按顺序匹配，每项格式为 `{ "intent": "latency|bandwidth", "ports": [443, 8443] }`。一旦判定为 `latency` 或 `bandwidth`，该分类在连接关闭前保持固定。`unknown` 流的小帧优先走低延迟路径，其余使用共享调度池。
 
-首选组的发送 credit 全部耗尽时，调度器尝试次选组中的健康 carrier。在三个及以上 carrier 的拓扑中，带宽调度按路径 ID 查找首选组 `path3` 和次选组 `path2`。启用前应核对客户端 `multipath.paths[].id`。自定义 ID 的部署若两组均匹配不到，带宽帧可能持续排队。`hold_ms` 控制带宽首选路径劣化后重新尝试的间隔。双端运行时状态在 `multipath.intent` 下报告三类累计连接数、`intent_flip_count` 和 `credit_fallback_count`。
+标准拓扑使用 `path1` 承载低延迟流量，`path3` 为首选带宽路径，`path2` 为后备带宽路径。后两个 ID 是可选的路径角色，不由底层连接数量决定。两个带宽角色均不可用时（例如仅 `path1` 仍可用），或者部署只使用自定义 ID 时，带宽流回到原调度策略，在剩余合格承载中选择。只要仍有合格的带宽角色，发送额度不足不会放开给带宽流使用低延迟专用路径。自适应策略可以尝试下一个低延迟组或可用的带宽后备组，但仍受预热、退避和交互保留连接约束；故障切换策略在已选合格组额度不足时等待。`hold_ms` 控制带宽首选路径拥塞后重新尝试的间隔。双端运行时状态在 `multipath.intent` 下报告分类累计数据、`intent_flip_count` 和 `credit_fallback_count`。
 
 ### `flow.reorder.bytes`
 

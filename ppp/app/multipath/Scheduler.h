@@ -791,6 +791,11 @@ public:
         return SelectAdaptive(candidates, now_ms, payload_bytes);
     }
 
+    static bool IsCandidateEligible(Policy policy, const Candidate& candidate) noexcept {
+        return candidate.eligible && (policy == Policy::Failover ? CanFailover(candidate) :
+            policy == Policy::Adaptive && CanCarry(candidate));
+    }
+
     void Reset() noexcept {
         trackers_ = {};
         probe_diagnostics_ = {};
@@ -1158,7 +1163,7 @@ private:
         const Candidate* preferred = nullptr;
         bool any_eligible = false;
         for (const Candidate& candidate : candidates) {
-            if (!candidate.eligible || !CanFailover(candidate)) continue;
+            if (!IsCandidateEligible(Policy::Failover, candidate)) continue;
             any_eligible = true;
             if (candidate.preferred && (!preferred || candidate.id < preferred->id)) {
                 preferred = &candidate;
@@ -1174,7 +1179,7 @@ private:
 
         const Candidate* fallback = nullptr;
         for (const Candidate& candidate : candidates) {
-            if (candidate.eligible && CanFailover(candidate) &&
+            if (IsCandidateEligible(Policy::Failover, candidate) &&
                 (!fallback || candidate.id < fallback->id)) {
                 fallback = &candidate;
             }
@@ -1196,7 +1201,7 @@ private:
         const Candidate* best = nullptr;
         std::uint64_t best_cost = std::numeric_limits<std::uint64_t>::max();
         for (const Candidate& candidate : candidates) {
-            if (!candidate.eligible || !CanCarry(candidate)) continue;
+            if (!IsCandidateEligible(Policy::Adaptive, candidate)) continue;
             any_eligible = true;
             if (!HasCredit(candidate, payload_bytes)) continue;
             const std::uint64_t arrival = EstimateArrival(candidate, now_ms, payload_bytes);
