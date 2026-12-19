@@ -50,7 +50,7 @@ RUN --mount=type=secret,id=github_token \
             tc_simd_asset="$(jq -r '.assets[]?.name | select(. == "openppp2-linux-amd64-tc-simd.zip")' release.json | head -n1)" && \
             tc_io_simd_asset="$(jq -r '.assets[]?.name | select(. == "openppp2-linux-amd64-tc-io-uring-simd.zip")' release.json | head -n1)" ;; \
         arm64) \
-            normal_asset="$(jq -r '.assets[]?.name | select(. == "openppp2-linux-aarch64.zip" or . == "openppp2-linux-arm64.zip")' release.json | head -n1)" && \
+            normal_asset="$(jq -r '.assets[]?.name | select(. == "openppp2-linux-aarch64.zip" or . == "openppp2-linux-arm64.zip" or . == "openppp2-linux-aarch64-cross.zip" or . == "openppp2-linux-arm64-cross.zip")' release.json | head -n1)" && \
             io_asset="$(jq -r '.assets[]?.name | select(. == "openppp2-linux-aarch64-io-uring.zip" or . == "openppp2-linux-arm64-io-uring.zip")' release.json | head -n1)" && \
             simd_asset="" && \
             io_simd_asset="" && \

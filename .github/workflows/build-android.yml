@@ -28,29 +28,10 @@ jobs:
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - abi: arm64-v8a
-            ppp_abi: aarch64
-            clang_triple: aarch64-linux-android
-            boost_toolset: androidarm64
-            boost_arch: arm
-            boost_address_model: "64"
-            boost_abi: aapcs
-            openssl_suffix: arm64
-            openssl_target: android-arm64
-          # x86_64 is required by the instrumented device test job: GitHub-hosted
-          # runners only provide x86_64 Android emulators. The release APK stays
-          # arm64-only (see `abiFilters` in android/android/app/build.gradle).
-          - abi: x86_64
-            ppp_abi: x86_64
-            clang_triple: x86_64-linux-android
-            boost_toolset: androidx86_64
-            boost_arch: x86
-            boost_address_model: "64"
-            boost_abi: sysv
-            openssl_suffix: x86_64
-            openssl_target: android-x86_64
+      # Release tags only package the arm64-v8a library and APK; the x86_64
+      # library is needed by the emulator device test and stays on branch/manual
+      # runs so a release tag does not pay for an extra Android build and test.
+      matrix: ${{ fromJSON(github.ref_type == 'tag' && '{"include":[{"abi":"arm64-v8a","ppp_abi":"aarch64","clang_triple":"aarch64-linux-android","boost_toolset":"androidarm64","boost_arch":"arm","boost_address_model":"64","boost_abi":"aapcs","openssl_suffix":"arm64","openssl_target":"android-arm64"}]}' || '{"include":[{"abi":"arm64-v8a","ppp_abi":"aarch64","clang_triple":"aarch64-linux-android","boost_toolset":"androidarm64","boost_arch":"arm","boost_address_model":"64","boost_abi":"aapcs","openssl_suffix":"arm64","openssl_target":"android-arm64"},{"abi":"x86_64","ppp_abi":"x86_64","clang_triple":"x86_64-linux-android","boost_toolset":"androidx86_64","boost_arch":"x86","boost_address_model":"64","boost_abi":"sysv","openssl_suffix":"x86_64","openssl_target":"android-x86_64"}]}') }}
     env:
       ANDROID_ABI: ${{ matrix.abi }}
       PPP_ANDROID_ABI: ${{ matrix.ppp_abi }}
@@ -445,6 +426,7 @@ jobs:
 
   device-test:
     name: Android instrumented device test (x86_64 emulator)
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-24.04
     needs: build
     timeout-minutes: 60

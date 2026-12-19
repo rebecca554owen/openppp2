@@ -1,5 +1,5 @@
 # Copyright  : Copyright (C) 2017 ~ 2035 SupersocksR ORG. All rights reserved.
-# Description: PPP PRIVATE NETWORK(TM) 2 – macOS builds (arm64 & x86_64).
+# Description: PPP PRIVATE NETWORK(TM) 2 – macOS builds (arm64).
 # Author     : OpenCode.
 # Date-Time  : 2026-05-03
 
@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [arm64, x86_64]
+        arch: [arm64]
 
     steps:
       - uses: actions/checkout@v7

@@ -102,11 +102,7 @@ jobs:
             "build-linux-amd64.yml"
             "build-linux-cross.yml"
             "build-macos.yml"
-            "build-windows-x64.yml"
-            "build-windows-arm64.yml"
             "build-go-guardian.yml"
-            "docs.yml"
-            "test-linux-coverage.yml"
           )
           mkdir -p artifacts
           : > build-provenance.txt
@@ -240,39 +236,13 @@ jobs:
           known_package_assets=(
             "app-release.apk"
             "guardian-linux-amd64.tar.gz"
-            "guardian-linux-arm64.tar.gz"
-            "guardian-darwin-amd64.tar.gz"
-            "guardian-darwin-arm64.tar.gz"
-            "guardian-windows-amd64.zip"
             "openppp2-android-arm64-v8a.zip"
-            "openppp2-android-armeabi-v7a.zip"
-            "openppp2-android-x86.zip"
-            "openppp2-android-x86_64.zip"
             "openppp2-darwin-arm64.zip"
-            "openppp2-darwin-x86_64.zip"
-            "openppp2-darwin-arm64-asan.zip"
-            "openppp2-darwin-x86_64-asan.zip"
             "openppp2-linux-aarch64-cross.zip"
-            "openppp2-linux-armv7l-cross.zip"
-            "openppp2-linux-riscv64-cross.zip"
-            "openppp2-linux-ppc64el-cross.zip"
-            "openppp2-linux-s390x-cross.zip"
-            "openppp2-linux-mipsel-cross.zip"
             "openppp2-linux-amd64.zip"
-            "openppp2-linux-amd64-io-uring.zip"
-            "openppp2-linux-amd64-simd.zip"
-            "openppp2-linux-amd64-tc.zip"
-            "openppp2-linux-amd64-tc-io-uring.zip"
-            "openppp2-linux-amd64-tc-simd.zip"
-            "openppp2-linux-amd64-io-uring-simd.zip"
-            "openppp2-linux-amd64-tc-io-uring-simd.zip"
-            "openppp2-linux-amd64-debian10.zip"
-            "openppp2-linux-amd64-asan.zip"
-            "openppp2-windows-x64-Release.zip"
-            "openppp2-windows-ARM64-Release.zip"
           )
-          if (( ${#known_package_assets[@]} != 32 )); then
-            echo "::error::Release package manifest must contain exactly 32 assets"
+          if (( ${#known_package_assets[@]} != 6 )); then
+            echo "::error::Release package manifest must contain exactly 6 assets"
             exit 1
           fi
           mapfile -t actual_package_assets < <(find release-assets -maxdepth 1 -type f \

@@ -119,8 +119,6 @@ class CIWorkflowContractTests(unittest.TestCase):
     def test_release_publishes_only_the_successful_builds(self) -> None:
         workflow = self.read("release.yml")
         for required in (
-            "build-windows-x64.yml",
-            "build-windows-arm64.yml",
             "build-macos.yml",
             "test.yml",
             "candidate_workflows=(",
@@ -131,7 +129,7 @@ class CIWorkflowContractTests(unittest.TestCase):
             "known_package_assets=(",
             "if [[ ! -s \"release-assets/${name}\" ]]; then",
             "Unexpected release package",
-            "Release package manifest must contain exactly 32 assets",
+            "Release package manifest must contain exactly 6 assets",
             "lifecycle-acceptance-summary",
             "tools/verify_network_lifecycle_summary.py",
             "The lifecycle acceptance summary is not published yet",
@@ -147,11 +145,12 @@ class CIWorkflowContractTests(unittest.TestCase):
             "build-linux-amd64.yml",
             "build-linux-cross.yml",
             "build-macos.yml",
-            "build-windows-x64.yml",
-            "build-windows-arm64.yml",
             "build-go-guardian.yml",
         ):
             self.assertIn(candidate, candidates)
+
+        for excluded in ("build-windows-x64.yml", "build-windows-arm64.yml"):
+            self.assertNotIn(excluded, candidates)
 
         # The unit test workflow produces none of the release assets, so it
         # is not a candidate; its lifecycle summary is verified when it is there.
