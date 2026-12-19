@@ -139,7 +139,7 @@ namespace vmux {
             struct {
                 bool                                    disposed_        : 1; ///< Set when the socket has been finalized.
                 bool                                    connected_       : 1; ///< Set when the remote peer acknowledged the connection.
-                bool                                    fin_             : 1; ///< Set when a FIN command was received from peer.
+                bool                                    fin_             : 1; ///< Set when THIS side may not send any more: the local FIN went out (or is suppressed), or the flow is not established. The peer's FIN is tracked by fin_seen_.
                 bool                                    tx_acceleration_ : 1; ///< Transmit acceleration mode is active.
                 bool                                    rx_acceleration_ : 1; ///< Receive acceleration mode is active.
                 bool                                    connecton_       : 3; ///< Reserved / connection-phase sub-state.

@@ -15,6 +15,7 @@
 #include <ppp/app/mux/MuxAckTracker.h>
 #include <ppp/app/mux/MuxRetransmitBuffer.h>
 #include <ppp/app/mux/MuxFecCodec.h>
+#include <ppp/app/mux/MuxFlowReleasePolicy.h>
 #include <ppp/app/mux/MuxRxBackpressure.h>
 #include <ppp/app/mux/MuxRxQueueLimit.h>
 #include <ppp/app/mux/MuxTxBackpressure.h>
@@ -583,6 +584,21 @@ namespace vmux {
         vmux_skt_ptr                                                                get_connection(uint32_t connection_id) noexcept;
         /** @brief Remove and return connection when pointer identity matches. */
         vmux_skt_ptr                                                                release_connection(uint32_t connection_id, vmux_skt* refer_pointer) noexcept;
+        /**
+         * @brief Releases a connection and posts its end-of-stream frame.
+         * @details The FIN must carry the next DSN of the flow's send sequence
+         *          space: the flow v2 receiver delivers the frames of a flow
+         *          strictly in DSN order and silently drops a stale DSN as a
+         *          duplicate, so a FIN whose DSN restarted at 1 is discarded
+         *          and the peer never observes the end of the stream.
+         *          release_connection() erases the per-flow send DSN counter,
+         *          so the counter is carried across the release and dropped
+         *          once the FIN has been queued. The frames that were still
+         *          queued for the flow keep the DSNs they were given, so a
+         *          truncated stream shows up at the peer as a DSN gap instead
+         *          of a clean end of stream.
+         */
+        bool                                                                        release_connection_and_post_fin(uint32_t connection_id, vmux_skt* refer_pointer) noexcept;
 
         /** @brief Insert or process out-of-order inbound packet (zero-copy variant when owner is provided). */
         bool                                                                        packet_input_unorder(const vmux_linklayer_ptr& linklayer, vmux_hdr* h, int length, uint64_t now, const std::shared_ptr<Byte>& owner = NULLPTR) noexcept;
@@ -656,8 +672,11 @@ namespace vmux {
         void                                                                        reliability_tick() noexcept;
         /** @brief Arm the reliability maintenance timer (no-op unless negotiated). */
         void                                                                        start_reliability_timer() noexcept;
-        /** @brief Drop reliability state of one connection space (flow reset / release). */
-        void                                                                        release_flow_reliability_state(uint32_t connection_id) noexcept;
+        /** @brief Drop reliability state of one connection space (flow reset / release).
+         *  @param keep_frames Keep the retained frames of the connection space: their
+         *         sequence numbers were spent when they were queued, so dropping them
+         *         leaves a hole in the peer's sequence space. */
+        void                                                                        release_flow_reliability_state(uint32_t connection_id, bool keep_frames = false) noexcept;
         /** @brief Fold one sent data frame into the running FEC group (strand-affine). */
         void                                                                        fec_note_sent(const std::shared_ptr<Byte>& packet, int packet_length, uint64_t now) noexcept;
         /** @brief Cache one received data frame and advance pending FEC groups (strand-affine). */

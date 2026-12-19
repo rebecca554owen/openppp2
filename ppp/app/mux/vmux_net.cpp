@@ -1841,8 +1841,27 @@ namespace vmux {
     void vmux_net::maybe_release_flow(uint32_t connection_id, flow_rx_context& fx) noexcept {
         if (fx.fin_seen_ && fx.flow_reorder_.empty()) {
             flows_.erase(connection_id);
-            tx_flow_seq_.erase(connection_id);
-            release_flow_reliability_state(connection_id);
+            // The send-side DSN counter is NOT erased here. The two directions
+            // of a flow have independent DSN spaces but share the connection
+            // id, and the receive side finishing does not mean the send side
+            // is done: the peer half-closed, we may still have a whole
+            // response to send. Erasing tx_flow_seq_ here restarts our DSN
+            // numbering at one, so the frames we send afterwards collide with
+            // the frames we already sent -- the peer sees them as duplicates
+            // and drops them, including our FIN, which then never gets
+            // acknowledged and burns its retransmit budget. The counter lives
+            // as long as the socket does (release_connection erases it).
+            //
+            // The same holds for the send-side protection: the peer closed
+            // ITS send direction, ours is still open. The response frames we
+            // send from now on need the retransmit buffer and the send-side
+            // FEC group of this flow. Releasing them here left the response
+            // of a half-closed flow with neither protection, and the frames
+            // the peer never received were silently dropped instead of being
+            // retransmitted.
+            const ppp::app::mux::MuxFlowSendRelease release{ true, false, false };
+            release_flow_reliability_state(connection_id,
+                ppp::app::mux::MuxKeepFlowSendProtection(release));
         }
     }
 
@@ -2004,7 +2023,13 @@ namespace vmux {
             flows_.erase(fit);
         }
         tx_flow_seq_.erase(connection_id);
-        release_flow_reliability_state(connection_id);
+        // A failed flow is dead: its frames are gone and can never be
+        // retransmitted, so the send-side protection goes with it. The
+        // policy is asked anyway, so the two release paths cannot drift
+        // apart: the failed flag decides the outcome on its own.
+        const ppp::app::mux::MuxFlowSendRelease release{ false, false, true };
+        release_flow_reliability_state(connection_id,
+            ppp::app::mux::MuxKeepFlowSendProtection(release));
 
         // Drop any remaining TX frames for this cid so a failed flow does not
         // keep consuming DRR send budget or retain memory in the TX queue.
@@ -2846,9 +2871,11 @@ namespace vmux {
         reliability_tick(); // Arms the wait chain; work is a no-op pre-establishment.
     }
 
-    void vmux_net::release_flow_reliability_state(uint32_t connection_id) noexcept {
+    void vmux_net::release_flow_reliability_state(uint32_t connection_id, bool keep_frames) noexcept {
         if (ordering_mode_ == ordering_flow_v2) {
-            rtx_.EraseCid(connection_id);
+            if (!keep_frames) {
+                rtx_.EraseCid(connection_id);
+            }
             ack_trackers_.erase(connection_id);
         }
         if (!fec_on_) {
@@ -3221,32 +3248,61 @@ namespace vmux {
                     skts_.erase(tail);
                     flows_.erase(connection_id);          // drop per-flow receive context (flow v2)
                     tx_flow_seq_.erase(connection_id);    // drop per-flow send DSN counter (flow v2)
-                    release_flow_reliability_state(connection_id); // free RTX/FEC state for this cid
-                    // Drop any remaining TX frames for this cid (DRR fairness state).
-                    auto txit = tx_flows_.find(connection_id);
-                    if (txit != tx_flows_.end()) {
-                        if (tx_data_frames_ >= txit->second.queue.size()) {
-                            tx_data_frames_ -= txit->second.queue.size();
-                        }
-                        else {
-                            tx_data_frames_ = 0;
-                        }
-                        if (txit->second.bytes <= tx_data_bytes_total_) {
-                            tx_data_bytes_total_ -= txit->second.bytes;
-                        }
-                        else {
-                            tx_data_bytes_total_ = 0;
-                        }
-                        if (txit->second.active) {
-                            active_tx_flows_.remove(connection_id);
-                        }
-                        tx_flows_.erase(txit);
-                    }
+                    // The remaining TX frames of this flow are NOT dropped.
+                    //
+                    // Their sequence numbers were spent when they were queued
+                    // (the global sequence in compat, the per-flow DSN in flow
+                    // v2), and the peer is waiting for exactly those numbers.
+                    // Dropping the frames leaves a HOLE in the peer's sequence
+                    // space: the peer delivers in order, so it stops at the hole
+                    // and its gap timeout resets the flow -- a bulk transfer ends
+                    // early even though the data was fine.
+                    //
+                    // The frames drain through the normal path, and the flow's TX
+                    // context disappears by itself once its queue is empty.  The
+                    // retransmit state is kept for the same reason: a queued frame
+                    // that is lost in transit still has to be retransmitted.  The
+                    // frames are released when the peer acknowledges them, and a
+                    // flow that never gets that far is failed by the retransmit
+                    // budget, which releases them as well.
+                    release_flow_reliability_state(connection_id, /*keep_frames*/ true);
                 }
             }
         }
 
         return skt;
+    }
+
+    /**
+     * @brief Releases a connection and posts its end-of-stream frame.
+     * @details See the declaration for why the per-flow send DSN has to
+     *          survive the release of the flow.
+     */
+    bool vmux_net::release_connection_and_post_fin(uint32_t connection_id, vmux_skt* refer_pointer) noexcept {
+        // Carry the per-flow send DSN across the release: the FIN has to
+        // continue the DSN space of its flow, not restart it.
+        uint32_t saved_dsn = 0;
+        bool has_dsn = false;
+        auto dsn = tx_flow_seq_.find(connection_id);
+        if (dsn != tx_flow_seq_.end()) {
+            saved_dsn = dsn->second;
+            has_dsn = true;
+        }
+
+        release_connection(connection_id, refer_pointer);
+
+        if (has_dsn) {
+            tx_flow_seq_[connection_id] = saved_dsn;
+        }
+
+        const bool posted = post(cmd_fin, NULLPTR, 0, connection_id);
+
+        // The DSN of the FIN is baked into its header by now, and a write
+        // that follows the FIN is refused, so no further frame can join
+        // this flow: the counter is not needed any more.
+        tx_flow_seq_.erase(connection_id);
+
+        return posted;
     }
 
     /**
