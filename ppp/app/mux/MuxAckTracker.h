@@ -117,6 +117,19 @@ public:
     bool pending() const noexcept { return pending_; }
     void ClearPending() noexcept { pending_ = false; }
 
+    /**
+     * @brief Mark that the sequence space (flow) has been released.
+     * @details A released tracker whose final acknowledgement could not be
+     *          queued yet must stay pending until the retry succeeds, but it
+     *          must be erased as soon as that acknowledgement goes out.
+     *          Without this flag a failed release-time ACK leaves the tracker
+     *          in the map for the lifetime of the session; once enough of
+     *          them accumulate, the tracker cap refuses all new spaces and
+     *          the peer stops receiving ACKs.
+     */
+    void MarkReleased() noexcept { released_ = true; }
+    bool released() const noexcept { return released_; }
+
     /** Highest tracked sequence; 0 when empty. */
     std::uint32_t largest() const noexcept {
         return ranges_.empty() ? 0 : ranges_.back().end;
@@ -127,6 +140,7 @@ public:
 private:
     std::vector<MuxAckRange> ranges_;
     bool                     pending_ = false; ///< Gained a sequence since the last ACK was sent.
+    bool                     released_ = false; ///< Flow is gone; erase once !pending().
 };
 
 /** One decoded ACK block: ranges for one sequence space (connection_id). */

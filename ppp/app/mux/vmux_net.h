@@ -666,6 +666,8 @@ namespace vmux {
         void                                                                        note_ack_pending(uint32_t connection_id, uint32_t seq, uint64_t now) noexcept;
         /** @brief Emit a cmd_ack frame when the delayed-ACK policy says so (strand-affine). */
         void                                                                        maybe_send_ack(uint64_t now, bool force) noexcept;
+        /** @brief Erase released ACK trackers whose pending answer has been sent. */
+        void                                                                        erase_released_ack_trackers() noexcept;
         /**
          * @brief Answer a frame the peer retransmitted because it never saw our ACK.
          * @details A retransmission means the peer has NOT seen our acknowledgement

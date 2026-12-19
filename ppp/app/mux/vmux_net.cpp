@@ -2512,8 +2512,33 @@ namespace vmux {
 
         const uint32_t key_cid = (ordering_mode_ == ordering_compat) ? 0u : connection_id;
         if (ack_trackers_.size() >= (size_t)PPP_MUX_FLOW_MAX_CONTEXTS && ack_trackers_.find(key_cid) == ack_trackers_.end()) {
-            ppp::telemetry::Count("mux.ack.tracker.cap", 1);
-            return; // Bound tracker growth from forged connection ids.
+            // Reclaim released trackers first (prefer ones whose final ACK
+            // already went out). A dropped pending ACK is recovered by the
+            // peer's retransmission through the closed-flow re-ack path; a
+            // released tracker left in the map is not. Without this reclaim
+            // leaked release-time trackers fill the cap and new spaces stop
+            // being acknowledged entirely.
+            bool reclaimed = false;
+            for (auto it = ack_trackers_.begin(); it != ack_trackers_.end(); ++it) {
+                if (it->second.released() && !it->second.pending()) {
+                    ack_trackers_.erase(it);
+                    reclaimed = true;
+                    break;
+                }
+            }
+            if (!reclaimed) {
+                for (auto it = ack_trackers_.begin(); it != ack_trackers_.end(); ++it) {
+                    if (it->second.released()) {
+                        ack_trackers_.erase(it);
+                        reclaimed = true;
+                        break;
+                    }
+                }
+            }
+            if (ack_trackers_.size() >= (size_t)PPP_MUX_FLOW_MAX_CONTEXTS) {
+                ppp::telemetry::Count("mux.ack.tracker.cap", 1);
+                return; // Bound tracker growth from forged connection ids.
+            }
         }
         ack_trackers_[key_cid].Add(seq, (size_t)PPP_MUX_ACK_MAX_RANGES);
         ack_trackers_[key_cid].MarkPending();
@@ -2585,6 +2610,7 @@ namespace vmux {
         }
         if (pending_spaces.empty()) {
             ack_pending_count_ = 0;
+            erase_released_ack_trackers();
             return;
         }
 
@@ -2644,6 +2670,18 @@ namespace vmux {
             }
         }
         ack_pending_count_ = (uint32_t)unsent;
+        erase_released_ack_trackers();
+    }
+
+    void vmux_net::erase_released_ack_trackers() noexcept {
+        for (auto it = ack_trackers_.begin(); it != ack_trackers_.end();) {
+            if (it->second.released() && !it->second.pending()) {
+                it = ack_trackers_.erase(it);
+            }
+            else {
+                ++it;
+            }
+        }
     }
 
     void vmux_net::reack_delivered(uint32_t connection_id, uint32_t seq, uint64_t now) noexcept {
@@ -2656,6 +2694,11 @@ namespace vmux {
         // it again is idempotent and keeps the cumulative frontier correct.
         ack_trackers_[key_cid].Add(seq, (size_t)PPP_MUX_ACK_MAX_RANGES);
         ack_trackers_[key_cid].MarkPending();
+        if (ordering_mode_ == ordering_flow_v2 && flows_.find(connection_id) == flows_.end()) {
+            // Duplicate of a flow this side already released: the tracker is
+            // transient, erase it as soon as this forced answer is queued.
+            ack_trackers_[key_cid].MarkReleased();
+        }
         ppp::telemetry::Count("mux.ack.reack", 1);
         // The peer is waiting for exactly this answer, so it must not wait for
         // the delayed-ACK window.
@@ -3086,18 +3129,19 @@ namespace vmux {
 
     void vmux_net::acknowledge_closed_flow(uint32_t connection_id, uint32_t seq, uint64_t now) noexcept {
         note_ack_pending(connection_id, seq, now);
+        if (auto it = ack_trackers_.find(connection_id); it != ack_trackers_.end()) {
+            // The flow is already gone: whichever acknowledgment goes out for
+            // this space is the final one, so let the sweep erase the tracker
+            // right after it is queued instead of keeping it in the map until
+            // the cap refuses new spaces.
+            it->second.MarkReleased();
+        }
         // Force the acknowledgement out before the tracker is dropped again: a
         // deferred ACK would be thrown away with the tracker.
         maybe_send_ack(now, true);
-        // The tracker is dropped only when its acknowledgement actually went
-        // out: a queued-but-unsent acknowledgement would be dropped together
-        // with the tracker and never retried, so the peer would keep
-        // retransmitting frames we already delivered.
-        {
-            const auto it = ack_trackers_.find(connection_id);
-            if (it != ack_trackers_.end() && !it->second.pending()) {
-                ack_trackers_.erase(it);
-            }
+        // Fallback for paths where maybe_send_ack returned before its sweep.
+        if (auto it = ack_trackers_.find(connection_id); it != ack_trackers_.end() && !it->second.pending()) {
+            ack_trackers_.erase(it);
         }
     }
 
@@ -3256,19 +3300,23 @@ namespace vmux {
             // v2 acknowledges on delivery, never on arrival), so telling the
             // peer about them is correct even when the flow is being failed.
             if (!ack_trackers_.empty()) {
+                if (auto it = ack_trackers_.find(connection_id); it != ack_trackers_.end()) {
+                    // Mark the space released BEFORE the flush: maybe_send_ack
+                    // sweeps released trackers once their pending answer has
+                    // been queued, so a successful flush erases it right away.
+                    it->second.MarkReleased();
+                }
                 maybe_send_ack(now_tick(), true);
             }
-            // Erase the tracker only when its acknowledgement actually went
-            // out: a queued-but-unsent acknowledgement would be dropped
-            // together with the tracker and never retried, so the peer would
-            // keep retransmitting frames we already delivered. A tracker that
-            // is still pending stays in the map and the periodic
-            // acknowledgement carries it.
-            {
-                const auto it = ack_trackers_.find(connection_id);
-                if (it != ack_trackers_.end() && !it->second.pending()) {
-                    ack_trackers_.erase(it);
-                }
+            // Fallback erase when the tracker was not pending (nothing to
+            // flush, so maybe_send_ack may have skipped the sweep) or when the
+            // flush succeeded without reaching the sweep. A tracker whose
+            // final ACK could not be queued stays pending but is already
+            // marked released, so the next successful flush erases it instead
+            // of letting released flows fill the 4096-space cap and stop all
+            // new flows' acknowledgements (the session-wide stall).
+            if (auto it = ack_trackers_.find(connection_id); it != ack_trackers_.end() && !it->second.pending()) {
+                ack_trackers_.erase(it);
             }
         }
         // The FEC receive state is cleaned INDEPENDENTLY of keep_frames.
