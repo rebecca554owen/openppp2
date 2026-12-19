@@ -218,6 +218,7 @@ INCLUDE(cmake/Corocc.cmake)
 OPTION(ENABLE_P2P_RECOVERY_TESTS "Build isolated actual Exchanger recovery tests (test-only seams)" OFF)
 OPTION(ENABLE_P2P_V2_PRODUCTION "Enable authenticated P2P v2 production capability" ON)
 OPTION(ENABLE_VMUX_CHURN_TEST "Build the root-linked VMUX carrier churn test" OFF)
+OPTION(ENABLE_VMUX_PROFILE_BENCHMARK "Build the offline VMUX link profile benchmark" OFF)
 OPTION(ENABLE_VMUX_RECEIVE_SEMANTICS_TEST "Build the root-linked VMUX receive-semantics test" OFF)
 OPTION(ENABLE_COVERAGE "Enable LLVM source coverage instrumentation" OFF)
 SET(ENABLE_XTCP_DEFAULT OFF)
@@ -732,6 +733,15 @@ IF(ENABLE_VMUX_CHURN_TEST)
     ADD_TEST(NAME vmux_net_churn_integration_test COMMAND vmux_net_churn_integration_test)
 ENDIF()
 
+
+IF(ENABLE_VMUX_PROFILE_BENCHMARK)
+    ADD_EXECUTABLE(vmux_profile_benchmark benchmarks/vmux/vmux_profile_benchmark.cpp)
+    TARGET_LINK_LIBRARIES(vmux_profile_benchmark openppp2_lib)
+    IF(PLATFORM_SYSTEM_LINUX)
+        TARGET_LINK_OPTIONS(vmux_profile_benchmark PRIVATE
+            "-Wl,--no-export-dynamic,--exclude-libs,libopenppp2_lib.a:libxtcp_static.a")
+    ENDIF()
+ENDIF()
 
 IF(ENABLE_VMUX_RECEIVE_SEMANTICS_TEST)
     ENABLE_TESTING()

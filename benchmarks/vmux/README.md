@@ -72,6 +72,52 @@ reports plans built and median CPU time per candidate pass. It does not launch
 a tunnel, open sockets or measure application throughput/latency. The numbers
 are diagnostics for the planner, not rollout thresholds.
 
+## Offline end-to-end VMUX link profiles
+
+Build the opt-in `vmux_profile_benchmark` target and run it on a workstation without opening
+sockets, launching PPP, or changing the host network. This is distinct from
+the Linux namespace/netem acceptance suite.
+
+```powershell
+cmake -S . -B <scratch-build> -DENABLE_VMUX_PROFILE_BENCHMARK=ON -DPPP_OUTPUT_DIR=<scratch-bin>
+cmake --build <scratch-build> --target vmux_profile_benchmark --config Release
+& <scratch-bin>/vmux_profile_benchmark.exe failover-outage 103
+```
+
+On Windows use the project's usual MSVC/vcpkg configuration. The benchmark can
+also be linked with XTCP disabled because it never starts the tunnel or TCP
+stack. To compare a baseline and candidate, build the **same benchmark
+translation unit** with each VMUX snapshot (copy only the benchmark and its
+optional CMake wiring to an older snapshot if necessary):
+
+```powershell
+powershell -NoProfile -File benchmarks/vmux/compare-link-profiles.ps1 -Baseline <baseline-exe> -Candidate <candidate-exe>
+```
+
+Two established production VMUX endpoints run on a private Asio strand with in-memory
+carrier queues. Two 32 KiB bulk PUSH streams contend with a 384-byte interactive echo stream.
+The carrier model serializes bytes at a given rate, delivers them in order on
+each path, adds jitter/recovery pauses based on scenario time and the seed,
+and can signal a carrier loss/rejoin. Distinct paths naturally reorder. It
+uses real VMUX scheduling, ACKs, credit, receive reordering and replay, but
+does not model the kernel's TCP congestion controller, packetization, TLS,
+or latency to *detect* a fault. RTT in the CSV starts when a new request is
+posted; TX-post delay ends when the carrier first receives its Write. Bulk
+goodput counts bytes delivered during the common measurement interval.
+Scenario success requires every posted bulk sequence and interactive echo to
+arrive with the expected length and in stream order; censored runs are not
+treated as low latency.
+
+| Profile | Carrier RTT / rate | Other conditions |
+| --- | --- | --- |
+| credit-limited | 32 ms / 10 Mbit/s | 48 KiB write cap, jitter and recovery pauses |
+| asymmetric | 30 ms / 9 and 110 ms / 40 Mbit/s | adaptive, 48/96 KiB write caps |
+| failover-outage | 40 ms / 12 and 96 ms / 28 Mbit/s | sticky failover, primary disconnect at 1.42 s and rejoins after 620 ms |
+| intent-mixed | 24 ms / 10, 56 ms / 20, 130 ms / 45 Mbit/s | opt-in intent, three path roles |
+
+Use the same seeds and alternate run order. The results are diagnostic
+evidence about these profiles, not live throughput or deployment guarantees.
+
 ## Real runs
 
 Use `--execute`, an iperf3 server, an executable `--prepare-hook`, an endpoint
