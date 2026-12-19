@@ -1,5 +1,14 @@
 name: Test · Unit
 
+env:
+  # The tree compiles against these versions: Boost 1.93 dropped the
+  # error_code overloads of basic_waitable_timer, and ppp/net/AsioCompat.h
+  # bridges that difference.  OpenSSL 4.1 and jemalloc 5.4 still carry every
+  # API the tree uses.
+  BOOST_VERSION: "1.93.0"
+  OPENSSL_VERSION: "4.1.1"
+  JEMALLOC_VERSION: "5.4.0"
+
 on:
   workflow_dispatch:
   push:
@@ -19,7 +28,7 @@ jobs:
     name: P2P v2 isolated ASan and UBSan
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -32,7 +41,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -45,7 +54,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -57,7 +66,7 @@ jobs:
     name: C++ unit tests (Linux)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
@@ -97,7 +106,7 @@ jobs:
 
       - name: Upload Route/DNS rollback snapshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: route-dns-rollback-snapshots
           path: build/route-dns-rollback
@@ -146,7 +155,7 @@ jobs:
             | tee build/coverage/summary.txt
 
       - name: Upload coverage summary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-cpp-summary
           path: build/coverage/summary.txt
@@ -181,7 +190,7 @@ jobs:
             > build/xtcp-bench/results/native.jsonl
 
       - name: Upload throughput JSON
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: xtcp-smoke-throughput
           path: build/xtcp-bench/results/*.jsonl
@@ -201,7 +210,7 @@ jobs:
 
       - name: Upload lifecycle acceptance summary
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lifecycle-acceptance-summary
           path: build/lifecycle-acceptance/summary.json
@@ -215,10 +224,10 @@ jobs:
       run:
         working-directory: go/guardian
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
-          go-version: '1.22'
+          go-version: '1.27.5'
       - name: Test
         run: |
           mkdir -p build/coverage
@@ -230,7 +239,7 @@ jobs:
           go vet ./ppp/...
           go test ./ppp/...
       - name: Upload Go coverage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-go
           path: go/build/coverage/go-summary.txt
@@ -242,20 +251,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022]
+        os: [ubuntu-24.04, windows-2025]
     defaults:
       run:
         working-directory: desktop/client
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
           cache: npm
           cache-dependency-path: desktop/client/package-lock.json
 
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           toolchain: stable
           cache: true
@@ -289,7 +298,7 @@ jobs:
       run:
         working-directory: android
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -301,7 +310,7 @@ jobs:
           flutter test --coverage
           echo "Flutter tests completed" | tee coverage/flutter-summary.txt
       - name: Upload Flutter coverage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-flutter
           path: android/coverage/flutter-summary.txt
@@ -309,12 +318,12 @@ jobs:
 
   ios-simulator:
     name: iOS unit tests (simulator)
-    runs-on: macos-15
+    runs-on: macos-26
     defaults:
       run:
         working-directory: ios/App
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Typecheck PacketTunnel P2P provider transport
         run: |
           sdk_root="$(xcrun --sdk iphonesimulator --show-sdk-path)"
