@@ -156,7 +156,7 @@ sudo launchctl load -w /Library/LaunchDaemons/org.openppp2.client.plist
 3. 停止服务 → 替换可执行文件 → 启动；查看启动输出中有无 `[security] WARN` 或配置相关警告。
 4. 有问题时换回旧的可执行文件和配置并重启。
 
-升级前请阅读发行说明。v2.1.7 起新增 `client.policy` 与 `ppp policy`；`client.policy` 与旧版分流字段不能混用（见 [策略 v2](../guides/POLICY_CLI_CN.md)）。
+升级前请阅读发行说明。v2.1.7 起新增 `client.policy` 与 `ppp policy`；`client.policy` 与旧版分流字段不能混用（见 [策略 v2](../guides/POLICY_CLI_CN.md)）。v2.2.10 起启用 `transport-auth` 会把数据面切换为带逐帧认证的 AEAD 记录层：两端必须同时升级到同一版本（≥ v2.2.10），且两端 TA 开关状态保持一致，否则会话会被拒绝。
 
 ## 9. 常见拓扑
 

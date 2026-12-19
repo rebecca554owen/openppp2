@@ -86,7 +86,11 @@ set(OPENPPP2_AGGREGATOR_LOADER_TEST_SUPPORT
 
 set(OPENPPP2_TRANSPORT_AUTH_BINDING_SOURCES
     "${OPENPPP2_ROOT}/ppp/cryptography/noise/NoisePsk.cpp"
-    "${OPENPPP2_ROOT}/ppp/transmissions/NoisePskAuthenticatedCarrierBinding.cpp")
+    "${OPENPPP2_ROOT}/ppp/transmissions/NoisePskAuthenticatedCarrierBinding.cpp"
+    # v2.2.0 AEAD record layer: ITransmission now references these; every target
+    # that links the binding must also link the record protector.
+    "${OPENPPP2_ROOT}/ppp/cryptography/AuthenticatedRecordProtector.cpp"
+    "${OPENPPP2_ROOT}/ppp/cryptography/RecordKeyDerivation.cpp")
 
 function(openppp2_add_cpp_test target)
     cmake_parse_arguments(ARG "" "" "SOURCES" ${ARGN})
@@ -360,6 +364,25 @@ openppp2_add_cpp_test(noise_psk_exporter_test SOURCES
     noise_psk_exporter_test.cpp
     "${OPENPPP2_ROOT}/ppp/cryptography/noise/NoisePsk.cpp")
 target_link_libraries(noise_psk_exporter_test PRIVATE OpenSSL::Crypto)
+openppp2_add_cpp_test(record_protector_install_test SOURCES
+    record_protector_install_test.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/transport_auth_configuration_test_stubs.cpp"
+    "${OPENPPP2_ROOT}/ppp/cryptography/AuthenticatedRecordProtector.cpp"
+    "${OPENPPP2_ROOT}/ppp/cryptography/RecordKeyDerivation.cpp"
+    "${OPENPPP2_ROOT}/ppp/diagnostics/Error.cpp"
+    "${OPENPPP2_ROOT}/ppp/diagnostics/ErrorHandler.cpp"
+    "${OPENPPP2_ROOT}/ppp/diagnostics/Telemetry.cpp"
+    "${OPENPPP2_ROOT}/ppp/threading/Thread.cpp"
+    "${OPENPPP2_ROOT}/ppp/Random.cpp"
+    "${OPENPPP2_ROOT}/ppp/stdafx.cpp"
+    "${OPENPPP2_ROOT}/ppp/hash/hash_bytes.cpp")
+target_compile_options(record_protector_install_test PRIVATE -ffunction-sections -fdata-sections)
+if(APPLE)
+    target_link_options(record_protector_install_test PRIVATE -Wl,-dead_strip)
+elseif(UNIX)
+    target_link_options(record_protector_install_test PRIVATE -Wl,--gc-sections)
+endif()
+target_link_libraries(record_protector_install_test PRIVATE Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
 openppp2_add_cpp_test(transport_auth_keyring_test SOURCES
     transport_auth_keyring_test.cpp
     "${OPENPPP2_ROOT}/ppp/configurations/TransportAuthConfiguration.cpp")
@@ -435,7 +458,11 @@ openppp2_add_cpp_test(transport_auth_configuration_test SOURCES
     "${OPENPPP2_ROOT}/common/json/src/json_value.cpp"
     "${OPENPPP2_ROOT}/common/json/src/json_writer.cpp")
 target_compile_options(transport_auth_configuration_test PRIVATE -ffunction-sections -fdata-sections)
-target_link_options(transport_auth_configuration_test PRIVATE -Wl,--gc-sections)
+if(APPLE)
+    target_link_options(transport_auth_configuration_test PRIVATE -Wl,-dead_strip)
+elseif(UNIX)
+    target_link_options(transport_auth_configuration_test PRIVATE -Wl,--gc-sections)
+endif()
 target_link_libraries(transport_auth_configuration_test PRIVATE boost_filesystem Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
 if(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
     target_compile_definitions(transport_auth_configuration_test PRIVATE BUDDY_ALLOC_IMPLEMENTATION PPP_STUB_NO_GETTICKCOUNT PPP_STUB_NO_GETCURRENT)
@@ -449,7 +476,11 @@ openppp2_add_cpp_test(vmux_reliability_config_test SOURCES
     vmux_reliability_config_test.cpp
     ${OPENPPP2_VMUX_CONFIG_SOURCES})
 target_compile_options(vmux_reliability_config_test PRIVATE -ffunction-sections -fdata-sections)
-target_link_options(vmux_reliability_config_test PRIVATE -Wl,--gc-sections)
+if(APPLE)
+    target_link_options(vmux_reliability_config_test PRIVATE -Wl,-dead_strip)
+elseif(UNIX)
+    target_link_options(vmux_reliability_config_test PRIVATE -Wl,--gc-sections)
+endif()
 target_link_libraries(vmux_reliability_config_test PRIVATE boost_filesystem Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
 if(ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     # Partial-link fixture: allocator/transport RTTI key functions are not
@@ -1334,7 +1365,11 @@ target_compile_definitions(routing_policy_baseline_test PRIVATE
     OPENPPP2_POLICY_FIXTURE_DIR="${OPENPPP2_ROOT}/tests/contracts/routing-policy/v1"
     BUDDY_ALLOC_IMPLEMENTATION PPP_STUB_NO_GETTICKCOUNT PPP_STUB_NO_GETCURRENT)
 target_compile_options(routing_policy_baseline_test PRIVATE -ffunction-sections -fdata-sections)
-target_link_options(routing_policy_baseline_test PRIVATE -Wl,--gc-sections)
+if(APPLE)
+    target_link_options(routing_policy_baseline_test PRIVATE -Wl,-dead_strip)
+elseif(UNIX)
+    target_link_options(routing_policy_baseline_test PRIVATE -Wl,--gc-sections)
+endif()
 target_link_libraries(routing_policy_baseline_test PRIVATE
     boost_regex boost_filesystem Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
 if(ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")

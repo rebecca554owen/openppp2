@@ -51,7 +51,7 @@ class ServerTransportAuthWiringTest(unittest.TestCase):
         self.assertLess(authenticate, establish)
         self.assertLess(authenticate, managed)
 
-    def test_decision_gate_skips_legacy_disabled_and_wss(self) -> None:
+    def test_decision_gate_rejects_asymmetric_and_skips_disabled_and_wss(self) -> None:
         helper = body(
             SWITCHER,
             "bool VirtualEthernetSwitcher::AuthenticatePlainTransport(",
@@ -67,9 +67,19 @@ class ServerTransportAuthWiringTest(unittest.TestCase):
         read = helper.index("ReadInformation(")
         self.assertLess(gate, bypass)
         self.assertLess(bypass, read)
-        self.assertIn("!configuration_->server.transport_auth.enabled", helper)
-        self.assertIn("!transmission->PeerSupportsTransportAuthV1()", helper)
-        self.assertIn("!transmission->PeerEnablesTransportAuthV1()", helper)
+        # v2.2.10: asymmetric transport-auth is rejected rather than skipped.
+        self.assertIn(
+            "const bool local_enabled = configuration_->server.transport_auth.enabled;",
+            helper,
+        )
+        self.assertIn(
+            "const bool peer_enables = transmission->PeerEnablesTransportAuthV1();",
+            helper,
+        )
+        self.assertIn("if (local_enabled != peer_enables)", helper)
+        self.assertIn("ErrorCode::SessionAuthFailed", helper)
+        self.assertIn("if (!local_enabled)", helper)
+        self.assertIn("legacy data path", helper)
         self.assertNotIn("TransportAuthCarrier::TlsWebSocket", helper)
 
     def test_server_responder_enforces_strict_info_sequence(self) -> None:

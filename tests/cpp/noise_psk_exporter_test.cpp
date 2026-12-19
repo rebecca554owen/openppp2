@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <iomanip>
 #include <sstream>
 #include <string>
@@ -277,4 +278,150 @@ BOOST_AUTO_TEST_CASE(exporter_is_single_owner_and_clear_disables_all_secret_oper
     results.server.Clear();
     BOOST_TEST(!results.server.IsValid());
     BOOST_TEST(!results.server.GenerateClientSuccessConfirmationProof(proof));
+}
+
+BOOST_AUTO_TEST_CASE(record_protector_binding_context_is_strict_and_peer_symmetric) {
+    auto results = Complete();
+    const auto ivv = Filled<noise::NoiseSessionIdSize>(0x90);
+    const std::string key_id = "current-2026";
+    const auto* key_id_bytes = reinterpret_cast<const std::uint8_t*>(key_id.data());
+    std::vector<std::uint8_t> context;
+    BOOST_REQUIRE(noise::BuildRecordProtectorBindingContext(
+        ivv.data(), ivv.size(), 1, key_id_bytes, key_id.size(), context));
+    BOOST_TEST(context.size() == noise::RecordProtectorBindingContextFixedLength + key_id.size());
+    BOOST_TEST(context[0] == noise::RecordProtectorBindingContextVersion);
+    BOOST_TEST(context[17] == 1);
+    BOOST_TEST(context[18] == key_id.size());
+    BOOST_TEST(std::memcmp(context.data() + 1, ivv.data(), ivv.size()) == 0);
+    BOOST_TEST(std::memcmp(context.data() + 19, key_id.data(), key_id.size()) == 0);
+    BOOST_TEST(noise::IsValidRecordProtectorBindingContext(context.data(), context.size()));
+
+    // Structural checks reject a wrong version, carrier, key-id length,
+    // truncation and a null pointer.
+    {
+        std::vector<std::uint8_t> bad = context;
+        bad[0] = static_cast<std::uint8_t>(noise::RecordProtectorBindingContextVersion + 1);
+        BOOST_TEST(!noise::IsValidRecordProtectorBindingContext(bad.data(), bad.size()));
+    }
+    {
+        std::vector<std::uint8_t> bad = context;
+        bad[17] = 2;
+        BOOST_TEST(!noise::IsValidRecordProtectorBindingContext(bad.data(), bad.size()));
+    }
+    {
+        std::vector<std::uint8_t> bad = context;
+        bad[18] = static_cast<std::uint8_t>(bad[18] + 1);
+        BOOST_TEST(!noise::IsValidRecordProtectorBindingContext(bad.data(), bad.size()));
+    }
+    BOOST_TEST(!noise::IsValidRecordProtectorBindingContext(context.data(), context.size() - 1));
+    BOOST_TEST(!noise::IsValidRecordProtectorBindingContext(context.data(), context.size() + 1));
+    BOOST_TEST(!noise::IsValidRecordProtectorBindingContext(nullptr, context.size()));
+
+    // Build rejects bad ivv size, carrier, empty or non-canonical key ids.
+    std::vector<std::uint8_t> rejected;
+    BOOST_TEST(!noise::BuildRecordProtectorBindingContext(ivv.data(), ivv.size(), 2,
+        key_id_bytes, key_id.size(), rejected));
+    BOOST_TEST(!noise::BuildRecordProtectorBindingContext(nullptr, ivv.size(), 0,
+        key_id_bytes, key_id.size(), rejected));
+    BOOST_TEST(!noise::BuildRecordProtectorBindingContext(ivv.data(), ivv.size() - 1, 0,
+        key_id_bytes, key_id.size(), rejected));
+    BOOST_TEST(!noise::BuildRecordProtectorBindingContext(ivv.data(), ivv.size(), 0,
+        key_id_bytes, 0, rejected));
+    const std::string uppercase = "Current-2026";
+    BOOST_TEST(!noise::BuildRecordProtectorBindingContext(ivv.data(), ivv.size(), 0,
+        reinterpret_cast<const std::uint8_t*>(uppercase.data()), uppercase.size(), rejected));
+
+    // Both peers derive the same record root from the peer-symmetric context.
+    noise::Secret32 client_binding;
+    noise::Secret32 server_binding;
+    BOOST_REQUIRE(results.client.DeriveBinding(
+        noise::BindingPurpose::RecordProtector, context.data(), context.size(), client_binding));
+    BOOST_REQUIRE(results.server.DeriveBinding(
+        noise::BindingPurpose::RecordProtector, context.data(), context.size(), server_binding));
+    BOOST_TEST(Hex(client_binding.data(), client_binding.size()) ==
+        Hex(server_binding.data(), server_binding.size()));
+
+    // Changing the carrier changes the derived record root.
+    std::vector<std::uint8_t> other_carrier;
+    BOOST_REQUIRE(noise::BuildRecordProtectorBindingContext(
+        ivv.data(), ivv.size(), 0, key_id_bytes, key_id.size(), other_carrier));
+    noise::Secret32 other_binding;
+    BOOST_REQUIRE(results.client.DeriveBinding(noise::BindingPurpose::RecordProtector,
+        other_carrier.data(), other_carrier.size(), other_binding));
+    BOOST_TEST(Hex(client_binding.data(), client_binding.size()) !=
+        Hex(other_binding.data(), other_binding.size()));
+
+    // DeriveBinding rejects a context that fails the RecordProtector layout.
+    noise::Secret32 invalid_binding;
+    BOOST_TEST(!results.client.DeriveBinding(noise::BindingPurpose::RecordProtector,
+        context.data(), context.size() - 1, invalid_binding));
+    BOOST_TEST(!invalid_binding.IsSet());
+}
+
+BOOST_AUTO_TEST_CASE(p2p_wrap_v2_requires_its_fixed_145_byte_context) {
+    auto results = Complete();
+    std::vector<std::uint8_t> context(145, 0x5a);
+    noise::Secret32 binding;
+    BOOST_REQUIRE(results.client.DeriveBinding(
+        noise::BindingPurpose::P2PWrapV2, context.data(), context.size(), binding));
+    BOOST_TEST(binding.IsSet());
+
+    // The dev-line gap fixed in v2.2.10: any 16-byte context used to be
+    // accepted; P2PWrapV2 must require exactly the 145-byte v2 layout.
+    noise::Secret32 short_context;
+    BOOST_TEST(!results.client.DeriveBinding(
+        noise::BindingPurpose::P2PWrapV2, context.data(), 16, short_context));
+    BOOST_TEST(!short_context.IsSet());
+    noise::Secret32 short_by_one;
+    BOOST_TEST(!results.client.DeriveBinding(
+        noise::BindingPurpose::P2PWrapV2, context.data(), 144, short_by_one));
+    BOOST_TEST(!short_by_one.IsSet());
+    noise::Secret32 long_by_one;
+    BOOST_TEST(!results.client.DeriveBinding(
+        noise::BindingPurpose::P2PWrapV2, context.data(), 146, long_by_one));
+    BOOST_TEST(!long_by_one.IsSet());
+}
+
+BOOST_AUTO_TEST_CASE(take_result_carries_and_validates_the_negotiated_key_id) {
+    noise::NoisePskHandshake client(
+        noise::HandshakeRole::NetworkClientInitiator, Secret(0x00), Prologue());
+    noise::NoisePskHandshake server(
+        noise::HandshakeRole::NetworkServerResponder, Secret(0x00), Prologue());
+    BOOST_REQUIRE(client.SetDeterministicEphemeralPrivateKeyForTesting(Secret(0x20)));
+    BOOST_REQUIRE(server.SetDeterministicEphemeralPrivateKeyForTesting(Secret(0x40)));
+    std::vector<std::uint8_t> message1;
+    std::vector<std::uint8_t> message2;
+    BOOST_REQUIRE(client.WriteMessage1(message1));
+    BOOST_REQUIRE(server.ReadMessage1(message1.data(), message1.size()));
+    BOOST_REQUIRE(server.WriteMessage2(message2));
+    BOOST_REQUIRE(client.ReadMessage2(message2.data(), message2.size()));
+
+    const std::string key_id = "primary-2026";
+    const auto* key_id_bytes = reinterpret_cast<const std::uint8_t*>(key_id.data());
+    const std::string uppercase = "Primary-2026";
+    noise::NoisePskHandshakeResult rejected;
+    // A non-canonical key id is rejected before the result is consumed.
+    BOOST_TEST(!client.TakeResult(rejected,
+        reinterpret_cast<const std::uint8_t*>(uppercase.data()), uppercase.size()));
+    BOOST_TEST(!rejected.IsValid());
+    noise::NoisePskHandshakeResult empty_id;
+    BOOST_TEST(!client.TakeResult(empty_id, key_id_bytes, 0));
+    BOOST_TEST(!empty_id.IsValid());
+
+    noise::NoisePskHandshakeResult result;
+    BOOST_REQUIRE(client.TakeResult(result, key_id_bytes, key_id.size()));
+    const std::uint8_t* stored = nullptr;
+    std::size_t stored_size = 0;
+    BOOST_REQUIRE(result.GetTransportAuthKeyId(stored, stored_size));
+    BOOST_TEST(stored_size == key_id.size());
+    BOOST_TEST(std::memcmp(stored, key_id.data(), key_id.size()) == 0);
+
+    // The responder stores the same negotiated key id.
+    noise::NoisePskHandshakeResult server_result;
+    BOOST_REQUIRE(server.TakeResult(server_result, key_id_bytes, key_id.size()));
+    const std::uint8_t* server_stored = nullptr;
+    std::size_t server_stored_size = 0;
+    BOOST_REQUIRE(server_result.GetTransportAuthKeyId(server_stored, server_stored_size));
+    BOOST_TEST(server_stored_size == key_id.size());
+    BOOST_TEST(std::memcmp(server_stored, key_id.data(), key_id.size()) == 0);
 }

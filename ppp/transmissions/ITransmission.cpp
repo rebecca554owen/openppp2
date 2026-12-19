@@ -104,6 +104,85 @@ namespace ppp {
                 AppConfigurationPtr configuration = transmission->configuration_;
                 const auto& allocator = transmission->BufferAllocator;
 
+                // v2.2.0 AEAD record layer: when installed, the wire format is the
+                // bare record (12-byte header + ciphertext + 16-byte tag) and the
+                // legacy base94-style packet header is not used.  Read the record
+                // header first, then the payload, then Open() via DecryptBinary.
+                std::shared_ptr<ppp::cryptography::AuthenticatedRecordProtector> protector =
+                    std::atomic_load(&transmission->record_protector_recv_);
+                if (protector && protector->IsValid()) {
+                    ppp::telemetry::Count("record.read.used", 1);
+                    // Per-record trace: at line rate this fires thousands of times
+                    // per second and floods the log/journal (99.9% of the output).
+                    // Keep it out of the INFO stream; the counter above still
+                    // records the volume.
+                    ppp::telemetry::Log(Level::kDebug, "arp",
+                        "record read entry protector=1");
+                    auto header = ITransmissionBridge::ReadBytes(transmission, y,
+                        ppp::cryptography::AuthenticatedRecordProtector::RecordHeaderLength);
+                    if (NULLPTR == header) {
+                        ppp::telemetry::Log(Level::kInfo, "arp",
+                            "record header read FAILED err=%d",
+                            (int)ppp::diagnostics::GetLastErrorCode());
+                        if (ppp::diagnostics::ErrorCode::Success == ppp::diagnostics::GetLastErrorCode()) {
+                            ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::TunnelReadFailed);
+                        }
+                        outlen = 0;
+                        return NULLPTR;
+                    }
+
+                    const std::uint32_t ciphertext_len =
+                        (static_cast<std::uint32_t>(header.get()[0]) << 24) |
+                        (static_cast<std::uint32_t>(header.get()[1]) << 16) |
+                        (static_cast<std::uint32_t>(header.get()[2]) << 8) |
+                        static_cast<std::uint32_t>(header.get()[3]);
+                    if (ciphertext_len < 1 || ciphertext_len > PPP_BUFFER_SIZE) {
+                        ppp::telemetry::Log(Level::kInfo, "arp",
+                            "record len INVALID clen=%u", ciphertext_len);
+                        ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::ProtocolFrameInvalid);
+                        return NULLPTR;
+                    }
+                    // Per-record trace (see above): the success case is a
+                    // per-frame event and must not reach the INFO stream.
+                    ppp::telemetry::Log(Level::kDebug, "arp",
+                        "record header OK clen=%u", ciphertext_len);
+
+                    const int record_len = static_cast<int>(ciphertext_len) +
+                        ppp::cryptography::AuthenticatedRecordProtector::TagLength;
+                    auto record = ITransmissionBridge::ReadBytes(transmission, y, record_len);
+                    if (NULLPTR == record) {
+                        if (ppp::diagnostics::ErrorCode::Success == ppp::diagnostics::GetLastErrorCode()) {
+                            ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::TunnelReadFailed);
+                        }
+                        outlen = 0;
+                        return NULLPTR;
+                    }
+
+                    std::shared_ptr<Byte> packet = BufferswapAllocator::MakeByteArray(
+                        allocator, 12 + record_len);
+                    if (NULLPTR == packet) {
+                        return ppp::diagnostics::SetLastError(ppp::diagnostics::ErrorCode::MemoryAllocationFailed, NULLPTR);
+                    }
+                    std::memcpy(packet.get(), header.get(), 12);
+                    std::memcpy(packet.get() + 12, record.get(), record_len);
+                    int plaintext_len = 0;
+                    packet = DecryptBinary(transmission, packet.get(), 12 + record_len, plaintext_len);
+                    // Split the per-frame success trace from the failure report:
+                    // "OK" fires once per record (line rate => log flood), while
+                    // "FAILED" is a real error and must stay in the INFO stream.
+                    if (NULLPTR != packet) {
+                        ppp::telemetry::Log(Level::kDebug, "arp",
+                            "record open OK clen=%u plen=%d", ciphertext_len, plaintext_len);
+                        outlen = plaintext_len;
+                    }
+                    else {
+                        ppp::telemetry::Log(Level::kInfo, "arp",
+                            "record open FAILED clen=%u err=%d", ciphertext_len,
+                            (int)ppp::diagnostics::GetLastErrorCode());
+                    }
+                    return packet;
+                }
+
                 if (EVP_protocol && EVP_transport) {
                     return Transmission_Packet_Read(configuration, allocator,
                         EVP_protocol, EVP_transport, outlen,
@@ -1511,6 +1590,13 @@ namespace ppp {
             DeadlineTimerPtr t = std::move(timeout_);
             disposed_.store(true, std::memory_order_release);
             handshaked_.store(false, std::memory_order_release);
+            // Drop the record protectors after the one-shot guard so the
+            // derived keys are wiped once the last in-flight reader/writer
+            // releases its shared_ptr copy.  (Do not Invalidate() them here:
+            // a concurrent Seal/Open may still hold its own reference.)
+            std::shared_ptr<ppp::cryptography::AuthenticatedRecordProtector> no_protector;
+            std::atomic_store(&record_protector_send_, no_protector);
+            std::atomic_store(&record_protector_recv_, no_protector);
             QoS.reset();
             Statistics.reset();
             if (NULLPTR != t) {
@@ -1670,6 +1756,7 @@ namespace ppp {
                 ivv = TransportAuthHandshakeCapabilityCodec::EncodeServerIvv(
                     ivv, configuration_->server.transport_auth.enabled &&
                         !IsServerLoopbackIngress());
+                handshake_ivv_ = ivv;
                 if (!Transmission_Handshake_SessionId(configuration_, this, y, ivv)) {
                     return 0;
                 }
@@ -1795,6 +1882,7 @@ namespace ppp {
             }
 
             Int128 ivv = Transmission_Handshake_SessionId(configuration_, this, y);
+            handshake_ivv_ = ivv;
             if (ivv != 0) {
                 bool peer_supports_transport_auth_v1 = false;
                 bool peer_enables_transport_auth_v1 = false;
@@ -1954,6 +2042,7 @@ namespace ppp {
             } else {
                 ppp::telemetry::Log(Level::kDebug, "transmission", "HandshakeClient completed");
                 ppp::telemetry::Count("transmission.handshake.success", 1);
+                record_server_role_.store(true, std::memory_order_release);
             }
 
             return sid;
@@ -1996,9 +2085,158 @@ namespace ppp {
             } else {
                 ppp::telemetry::Log(Level::kDebug, "transmission", "HandshakeServer completed");
                 ppp::telemetry::Count("transmission.handshake.success", 1);
+                record_server_role_.store(false, std::memory_order_release);
             }
 
             return ok;
+        }
+
+        bool ITransmission::InstallRecordProtectors(const ppp::cryptography::RecordKeyMaterial& material) noexcept {
+            // The record AEAD is selected by key.transport.  A non-AEAD or
+            // wrong-key-length name falls back to aes-256-gcm inside the
+            // protector constructor, so legacy key.transport values keep
+            // working without reconfiguration.
+            const ppp::string& record_cipher_name = configuration_->key.transport;
+            const std::uint8_t carrier_kind =
+                GetAuthenticatedCarrierKind() == AuthenticatedCarrierKind::WebSocket ? 1 : 0;
+            // The direction of a record is the flow it protects: client->server
+            // records are sealed by the client and opened by the server, and
+            // vice versa for server->client.  Allocate send/recv accordingly
+            // for this side's role (HandshakeClient = server side).
+            const bool server_side = record_server_role_.load(std::memory_order_acquire);
+            std::shared_ptr<ppp::cryptography::AuthenticatedRecordProtector> send;
+            std::shared_ptr<ppp::cryptography::AuthenticatedRecordProtector> recv;
+            if (server_side) {
+                send = std::make_shared<ppp::cryptography::AuthenticatedRecordProtector>(
+                    material.server_to_client_key,
+                    material.server_to_client_nonce_prefix,
+                    ppp::cryptography::RecordDirection::ServerToClient,
+                    carrier_kind, record_cipher_name);
+                recv = std::make_shared<ppp::cryptography::AuthenticatedRecordProtector>(
+                    material.client_to_server_key,
+                    material.client_to_server_nonce_prefix,
+                    ppp::cryptography::RecordDirection::ClientToServer,
+                    carrier_kind, record_cipher_name);
+            } else {
+                send = std::make_shared<ppp::cryptography::AuthenticatedRecordProtector>(
+                    material.client_to_server_key,
+                    material.client_to_server_nonce_prefix,
+                    ppp::cryptography::RecordDirection::ClientToServer,
+                    carrier_kind, record_cipher_name);
+                recv = std::make_shared<ppp::cryptography::AuthenticatedRecordProtector>(
+                    material.server_to_client_key,
+                    material.server_to_client_nonce_prefix,
+                    ppp::cryptography::RecordDirection::ServerToClient,
+                    carrier_kind, record_cipher_name);
+            }
+            if (!send->IsValid() || !recv->IsValid()) {
+                return false;
+            }
+
+            std::atomic_store(&record_protector_send_, std::move(send));
+            std::atomic_store(&record_protector_recv_, std::move(recv));
+            return true;
+        }
+
+        /**
+         * @brief Derives v2.2.0 record keys from the authenticated carrier exporter
+         *        and installs both direction protectors.
+         * @return True when both protectors were installed.
+         */
+        bool ITransmission::InstallRecordProtectorsFromHandshake() noexcept {
+            if (!IsHandshakeComplete()) {
+                return false;
+            }
+            if (IsRecordProtectionActive()) {
+                return true;   // idempotent
+            }
+            if (handshake_ivv_ == 0) {
+                return false;
+            }
+
+            // v2.2.0 diagnostic: log the handshake ivv feeding HKDF so both
+            // ends can be cross-checked for key agreement.  Keep this at
+            // debug level: ivv is key-agreement input, not operator output.
+            ppp::telemetry::Log(Level::kDebug, "arp",
+                "install record protectors: ivv=%s role=%s carrier=%d",
+                stl::to_string<ppp::string>(handshake_ivv_, 16).c_str(),
+                record_server_role_.load(std::memory_order_acquire) ? "server" : "client",
+                static_cast<int>(GetAuthenticatedCarrierKind()));
+
+            // v2.2.0 record key derivation: derive a record root from the Noise
+            // exporter (PFS, transcript-bound) instead of the legacy ivv ||
+            // protocol_key IKM.  The exporter binds ivv, carrier, canonical
+            // key id and transcript into the root; the HKDF info below only
+            // separates direction and purpose.
+            std::array<std::uint8_t, 32> record_root{};
+            const std::uint8_t* ivv_bytes = reinterpret_cast<const std::uint8_t*>(&handshake_ivv_);
+
+            // The canonical transport-auth key id comes from the installed
+            // binding (i.e. from the negotiated handshake result), never from
+            // a second configuration read or from a fixed legacy slot.
+            //
+            // Copied out of the binding rather than borrowed: a concurrent
+            // InvalidateAuthenticatedCarrierBinding() on the teardown path
+            // cleanses the binding's key id, and this read happens after the
+            // shared_ptr copy is released from authenticated_carrier_mutex_.
+            std::uint8_t transport_auth_key_id[
+                ppp::cryptography::noise::NoiseKeyIdMaxSize];
+            std::size_t transport_auth_key_id_length = 0;
+            {
+                std::shared_ptr<NoisePskAuthenticatedCarrierBinding> binding;
+                {
+                    std::lock_guard<std::mutex> lock(authenticated_carrier_mutex_);
+                    binding = noise_authenticated_carrier_binding_;
+                }
+                if (!binding ||
+                    !binding->CopyTransportAuthKeyId(transport_auth_key_id,
+                                                     sizeof(transport_auth_key_id),
+                                                     transport_auth_key_id_length)) {
+                    ppp::telemetry::Log(Level::kInfo, "arp",
+                        "install record protectors: no negotiated transport-auth key id");
+                    return false;
+                }
+            }
+
+            // Explicit variable-length binding context (peer-symmetric, no role
+            // byte): version(1) || handshake_ivv(16) || carrier_kind(1) ||
+            // key_id_len(1) || canonical key_id bytes.
+            std::vector<std::uint8_t> binding_context;
+            if (!ppp::cryptography::noise::BuildRecordProtectorBindingContext(
+                    ivv_bytes, sizeof(handshake_ivv_),
+                    static_cast<std::uint8_t>(
+                        GetAuthenticatedCarrierKind() == AuthenticatedCarrierKind::WebSocket ? 1 : 0),
+                    transport_auth_key_id, transport_auth_key_id_length,
+                    binding_context)) {
+                return false;
+            }
+
+            if (!ExportAuthenticatedSessionKey(
+                    ppp::cryptography::noise::RecordProtectorExporterLabel,
+                    binding_context.data(), binding_context.size(),
+                    record_root.data(), record_root.size())) {
+                OPENSSL_cleanse(binding_context.data(), binding_context.size());
+                return false;
+            }
+
+            // The record root is already the fully bound 32-byte exporter
+            // output: the HKDF layer takes it straight through and only
+            // separates direction/purpose, so no session, carrier or key id
+            // is re-encoded here (and none is re-read from configuration).
+            ppp::cryptography::RecordKeyMaterial material;
+            const bool derived = ppp::cryptography::DeriveRecordKeyMaterial(
+                record_root.data(), record_root.size(), material);
+            OPENSSL_cleanse(record_root.data(), record_root.size());
+            OPENSSL_cleanse(binding_context.data(), binding_context.size());
+            if (!derived) {
+                return false;
+            }
+            const bool installed = InstallRecordProtectors(material);
+            OPENSSL_cleanse(material.client_to_server_key.data(), material.client_to_server_key.size());
+            OPENSSL_cleanse(material.client_to_server_nonce_prefix.data(), material.client_to_server_nonce_prefix.size());
+            OPENSSL_cleanse(material.server_to_client_key.data(), material.server_to_client_key.size());
+            OPENSSL_cleanse(material.server_to_client_nonce_prefix.data(), material.server_to_client_nonce_prefix.size());
+            return installed;
         }
 
         // -----------------------------------------------------------------------------
@@ -2008,6 +2246,38 @@ namespace ppp {
          * @brief Encrypts payload via packet encryption path selected by cipher state.
          */
         std::shared_ptr<Byte> ITransmissionBridge::EncryptBinary(ITransmission* transmission, Byte* data, int datalen, int& outlen) noexcept {
+            // v2.2.0 AEAD record layer: when installed, Seal() replaces the
+            // legacy double-CFB data path entirely.
+            std::shared_ptr<ppp::cryptography::AuthenticatedRecordProtector> protector =
+                std::atomic_load(&transmission->record_protector_send_);
+            if (protector && protector->IsValid()) {
+                ppp::telemetry::Count("record.seal.used", 1);
+                if (datalen < 1 || NULLPTR == data) {
+                    outlen = ~0;
+                    return NULLPTR;
+                }
+                std::shared_ptr<Byte> output = ppp::threading::BufferswapAllocator::MakeByteArray(
+                    transmission->BufferAllocator, datalen + 28);
+                if (NULLPTR == output) {
+                    outlen = ~0;
+                    return NULLPTR;
+                }
+                std::size_t output_len = 0;
+                if (!protector->Seal(data, static_cast<std::size_t>(datalen),
+                                     output.get(), output_len)) {
+                    ppp::telemetry::Log(Level::kInfo, "arp",
+                        "seal FAILED datalen=%d err=%d", datalen,
+                        (int)ppp::diagnostics::GetLastErrorCode());
+                    outlen = ~0;
+                    return NULLPTR;
+                }
+                // The AEAD record carries its own 12-byte header (ciphertext_len
+                // + sequence), so no legacy base94-style packet header is added.
+                // The receiver reads the record header directly (ReadBinary).
+                outlen = static_cast<int>(output_len);
+                return output;
+            }
+
             bool safest = !transmission->handshaked_.load(std::memory_order_acquire);
             AppConfigurationPtr cfg = transmission->configuration_;
             const auto& alloc = transmission->BufferAllocator;
@@ -2028,6 +2298,33 @@ namespace ppp {
          * @brief Decrypts payload via packet decryption path selected by cipher state.
          */
         std::shared_ptr<Byte> ITransmissionBridge::DecryptBinary(ITransmission* transmission, Byte* data, int datalen, int& outlen) noexcept {
+            // v2.2.0 AEAD record layer: when installed, Open() authenticates and
+            // reverses the record.  Authentication failures return null so the
+            // caller closes the carrier.
+            std::shared_ptr<ppp::cryptography::AuthenticatedRecordProtector> protector =
+                std::atomic_load(&transmission->record_protector_recv_);
+            if (protector && protector->IsValid()) {
+                ppp::telemetry::Count("record.open.used", 1);
+                if (datalen < 1 || NULLPTR == data) {
+                    outlen = ~0;
+                    return NULLPTR;
+                }
+                std::shared_ptr<Byte> output = ppp::threading::BufferswapAllocator::MakeByteArray(
+                    transmission->BufferAllocator, datalen);
+                if (NULLPTR == output) {
+                    outlen = ~0;
+                    return NULLPTR;
+                }
+                std::size_t output_len = 0;
+                if (!protector->Open(data, static_cast<std::size_t>(datalen),
+                                     output.get(), output_len)) {
+                    outlen = ~0;
+                    return NULLPTR;
+                }
+                outlen = static_cast<int>(output_len);
+                return output;
+            }
+
             bool safest = !transmission->handshaked_.load(std::memory_order_acquire);
             AppConfigurationPtr cfg = transmission->configuration_;
             const auto& alloc = transmission->BufferAllocator;

@@ -103,6 +103,8 @@ Adds connection authentication with a 32-byte pre-shared key on top of `key`. Of
 | `keys[].secret-file` | path | — | Required for `active` / `verify-only`. Must contain exactly 64 lowercase hex characters (no newline), be a regular file owned by the current user, with no group/other permissions (`chmod 600`). **Secret files cannot be loaded on Windows.** |
 | `server.transport-auth.enabled` / `client.transport-auth.enabled` | bool | `false` | Enable on the server / client. |
 
+On v2.2.10+, a completed transport-auth handshake also switches the payload path to the authenticated AEAD record layer (see [Packet formats](PACKET_FORMATS.md)). Both peers must run the same version (≥ v2.2.10) and enable transport-auth; a mixed-version transport-auth session fails at the first frame. When transport-auth is disabled, the legacy CFB data path is used.
+
 ## 6. `tcp`
 
 | Field | Type | If omitted | Meaning |
