@@ -14,6 +14,7 @@
 #include <ppp/app/mux/vmux_net.h>
 #include <ppp/app/mux/vmux_skt.h>
 #include <ppp/app/mux/MuxAckTracker.h>
+#include <ppp/app/mux/MuxFecCodec.h>
 #include <ppp/configurations/AppConfiguration.h>
 
 #include <cstring>
@@ -159,6 +160,99 @@ struct vmux_net_test_access {
     static bool AckTrackerHas(vmux_net& mux, std::uint32_t cid) {
         return RunOnStrand(mux, [&]() {
             return mux.ack_trackers_.find(cid) != mux.ack_trackers_.end();
+        });
+    }
+
+    static void SetFlowContextCap(vmux_net& mux, std::size_t cap) {
+        RunOnStrandVoid(mux, [&]() { mux.flow_context_cap_ = cap; });
+    }
+
+    static std::size_t FlowContextCount(vmux_net& mux) {
+        return RunOnStrand(mux, [&]() { return mux.flows_.size(); });
+    }
+
+    static bool EnqueueTxPush(vmux_net& mux, std::uint32_t connection_id,
+        std::uint32_t dsn, int payload_len) {
+        return RunOnStrand(mux, [&]() {
+            const int frame_len = static_cast<int>(sizeof(vmux_net::vmux_hdr)) + payload_len;
+            auto buf = mux.make_byte_array(frame_len);
+            if (!buf) {
+                throw std::runtime_error("tx frame alloc failed");
+            }
+            std::memset(buf.get(), 't', static_cast<std::size_t>(frame_len));
+            auto* h = reinterpret_cast<vmux_net::vmux_hdr*>(buf.get());
+            h->cmd = static_cast<std::uint8_t>(vmux_net::cmd_push);
+            h->connection_id = htonl(connection_id);
+            h->seq = htonl(dsn);
+            return mux.enqueue_flow_tx(connection_id, vmux_net::tx_packet{ buf, frame_len, nullptr });
+        });
+    }
+
+    static std::size_t DrainTxFlows(vmux_net& mux, std::size_t max_pops = 100000) {
+        return RunOnStrand(mux, [&]() {
+            std::size_t popped = 0;
+            for (std::size_t i = 0; i < max_pops; ++i) {
+                vmux_net::tx_packet packet;
+                if (!mux.drr_pop_next(packet)) {
+                    break;
+                }
+                ++popped;
+            }
+            return popped;
+        });
+    }
+
+    static std::size_t TxFlowContextCount(vmux_net& mux) {
+        return RunOnStrand(mux, [&]() { return mux.tx_flows_.size(); });
+    }
+
+    static std::size_t TxDataFrameCount(vmux_net& mux) {
+        return RunOnStrand(mux, [&]() { return mux.tx_data_frames_; });
+    }
+
+    static void EnableFec(vmux_net& mux) {
+        RunOnStrandVoid(mux, [&]() { mux.fec_on_ = true; mux.reliability_on_ = true; });
+    }
+
+    static int PushFrameLength(int payload_len) {
+        return static_cast<int>(sizeof(vmux_net::vmux_hdr)) + payload_len;
+    }
+
+    static std::shared_ptr<Byte> MakePushFrame(vmux_net& mux, std::uint32_t cid,
+        std::uint32_t dsn, int payload_len) {
+        return RunOnStrand(mux, [&]() {
+            const int frame_len = static_cast<int>(sizeof(vmux_net::vmux_hdr)) + payload_len;
+            auto frame = mux.make_byte_array(frame_len);
+            if (!frame) {
+                throw std::runtime_error("fec frame alloc failed");
+            }
+            std::memset(frame.get(), 0, static_cast<std::size_t>(frame_len));
+            auto* h = reinterpret_cast<vmux_net::vmux_hdr*>(frame.get());
+            h->cmd = static_cast<std::uint8_t>(vmux_net::cmd_push);
+            h->connection_id = htonl(cid);
+            h->seq = htonl(dsn);
+            return frame;
+        });
+    }
+
+    static void FecNoteFrame(vmux_net& mux, std::uint32_t cid, std::uint32_t dsn,
+        const std::shared_ptr<Byte>& frame, int frame_len, std::uint64_t now) {
+        RunOnStrandVoid(mux, [&]() {
+            const vmux_net::vmux_linklayer_ptr link{};
+            mux.fec_note_received(link, cid, dsn, frame, frame_len, now);
+        });
+    }
+
+    static void FecInputPayload(vmux_net& mux, const std::vector<std::uint8_t>& payload,
+        std::uint64_t now) {
+        RunOnStrandVoid(mux, [&]() {
+            const vmux_net::vmux_linklayer_ptr link{};
+            auto buf = mux.make_byte_array(static_cast<int>(payload.size()));
+            if (!buf) {
+                throw std::runtime_error("fec payload alloc failed");
+            }
+            std::memcpy(buf.get(), payload.data(), payload.size());
+            mux.packet_input_fec(link, buf.get(), static_cast<int>(payload.size()), now);
         });
     }
 
@@ -403,6 +497,149 @@ void TestDroppedClosedFlowFramesDoNotLeakTrackers() {
             "new flow was not acknowledged after churn");
 }
 
+// Frames refused by flow admission (zero cid, unknown cid, flow context cap)
+// must not create ACK trackers either. Before the fix note_ack_pending ran in
+// note_inbound_reliability_frame before packet_input_flow validated the frame,
+// so every rejected frame leaked one pending tracker.
+void TestRejectedFlowFramesDoNotLeakTrackers() {
+    {
+        ScopedMux mux;
+        vmux_net_test_access::ConfigureFlowV2(*mux);
+        const char payload[] = "x";
+
+        // cid 0 is always rejected by AdmitFlowContext (RejectZero).
+        Require(vmux_net_test_access::ReceiveFlowFrame(*mux, 0, 1, payload, 1, 1000),
+                "zero-cid flow frame must be consumed (rejected)");
+        Require(vmux_net_test_access::AckTrackerCount(*mux) == 0,
+                "zero-cid rejected frame leaked an ACK tracker");
+    }
+    {
+        ScopedMux mux;
+        vmux_net_test_access::ConfigureFlowV2(*mux);
+        const char payload[] = "x";
+
+        // Unknown cid: no socket, so admission rejects without a context.
+        Require(vmux_net_test_access::ReceiveFlowFrame(*mux, 77, 1, payload, 1, 1000),
+                "unknown-cid flow frame must be consumed (rejected)");
+        Require(vmux_net_test_access::AckTrackerCount(*mux) == 0,
+                "unknown-cid rejected frame leaked an ACK tracker");
+
+        // A full flow-context cap rejects every further new cid.
+        vmux_net_test_access::SetFlowContextCap(*mux, 1);
+        vmux_net_test_access::InstallQueueOnlySkt(mux, 1);
+        Require(vmux_net_test_access::ReceiveFlowFrame(*mux, 1, 1, payload, 1, 2000),
+                "first flow must be accepted");
+        Require(vmux_net_test_access::FlowContextCount(*mux) == 1,
+                "flow context must be created for cid 1");
+
+        const std::size_t before = vmux_net_test_access::AckTrackerCount(*mux);
+        constexpr std::uint32_t churn = 512;
+        for (std::uint32_t cid = 2; cid < 2 + churn; ++cid) {
+            vmux_net_test_access::InstallQueueOnlySkt(mux, cid);
+            Require(vmux_net_test_access::ReceiveFlowFrame(*mux, cid, 1, payload, 1, 3000 + cid),
+                    "capped flow frame must be consumed (rejected)");
+        }
+        Require(vmux_net_test_access::FlowContextCount(*mux) == 1,
+                "flow context cap must remain enforced");
+        Require(vmux_net_test_access::AckTrackerCount(*mux) == before,
+                "flow-cap rejected frames leaked ACK trackers");
+    }
+}
+
+// reack_delivered() indexes ack_trackers_ directly. It used to bypass the
+// 4096-space admission bound: with every tracker live, a closed-flow
+// retransmission still grew the map past the cap. It must go through the same
+// admission/reclaim path as note_ack_pending().
+void TestReackDeliveredRespectsTrackerCap() {
+    ScopedMux mux;
+    vmux_net_test_access::ConfigureFlowV2(*mux);
+
+    const auto cap = static_cast<std::uint32_t>(PPP_MUX_FLOW_MAX_CONTEXTS);
+    for (std::uint32_t cid = 1; cid <= cap; ++cid) {
+        vmux_net_test_access::SeedTracker(*mux, cid, /*released*/ false, /*pending*/ false);
+    }
+    Require(vmux_net_test_access::AckTrackerCount(*mux) == cap, "seed must fill the cap");
+
+    // Block the control queue so a forced re-ack cannot be flushed and its
+    // tracker stays in the map; this is the state in which the old direct
+    // operator[] grew the cap past 4096.
+    vmux_net_test_access::FillCtrlQueueWithCritical(*mux);
+    vmux_net_test_access::ReackDelivered(*mux, cap + 1, 1, 1000);
+    Require(vmux_net_test_access::AckTrackerCount(*mux) == cap,
+            "reack_delivered bypassed the tracker cap");
+    Require(!vmux_net_test_access::AckTrackerHas(*mux, cap + 1),
+            "reack_delivered created a tracker beyond the cap");
+    vmux_net_test_access::ClearCtrlQueue(*mux);
+
+    // A released tracker may be reclaimed for the same re-ack path.
+    vmux_net_test_access::SeedTracker(*mux, cap, /*released*/ true, /*pending*/ false);
+    vmux_net_test_access::ReackDelivered(*mux, cap + 2, 1, 2000);
+    Require(!vmux_net_test_access::AckTrackerHas(*mux, cap),
+            "reack_delivered did not reclaim the released tracker");
+    Require(vmux_net_test_access::AckTrackerCount(*mux) <= cap,
+            "reack_delivered grew the tracker map past the cap");
+}
+
+// Completed TX flows used to keep an empty flow_tx_context in tx_flows_ for
+// the whole session (thousands after churn). The context must disappear after
+// the last queued frame is popped.
+void TestEmptyTxFlowContextsAreErased() {
+    ScopedMux mux;
+    vmux_net_test_access::ConfigureFlowV2(*mux);
+
+    constexpr std::uint32_t flows = 8;
+    for (std::uint32_t cid = 1; cid <= flows; ++cid) {
+        Require(vmux_net_test_access::EnqueueTxPush(*mux, cid, 1, 16),
+                "tx push enqueue failed");
+    }
+    Require(vmux_net_test_access::TxFlowContextCount(*mux) == flows,
+            "expected one TX context per flow");
+
+    Require(vmux_net_test_access::DrainTxFlows(*mux) == flows,
+            "drain did not pop one frame per flow");
+    Require(vmux_net_test_access::TxDataFrameCount(*mux) == 0,
+            "TX data frame count did not return to zero");
+    Require(vmux_net_test_access::TxFlowContextCount(*mux) == 0,
+            "empty TX flow contexts leaked after draining");
+}
+
+// A frame recovered from FEC parity for a flow that is gone (or unknown) is
+// stale and dropped by deliver_recovered_frames(). It must not create an ACK
+// tracker either: before the fix fec_try_recover_groups() called
+// note_ack_pending() before the stale check, so every parity that recovered a
+// frame of a finished flow leaked a pending tracker.
+void TestRecoveredFrameForGoneFlowDoesNotLeakTracker() {
+    ScopedMux mux;
+    vmux_net_test_access::ConfigureFlowV2(*mux);
+    vmux_net_test_access::EnableFec(*mux);
+
+    constexpr std::uint32_t present_cid = 42;
+    constexpr std::uint32_t gone_cid = 43;
+    constexpr int payload_len = 8;
+    const int frame_len = vmux_net_test_access::PushFrameLength(payload_len);
+    auto present = vmux_net_test_access::MakePushFrame(*mux, present_cid, 1, payload_len);
+    auto gone = vmux_net_test_access::MakePushFrame(*mux, gone_cid, 1, payload_len);
+
+    ppp::app::mux::MuxFecEncoder encoder;
+    encoder.Reset(0);
+    encoder.Add(present_cid, 1, present.get(), frame_len);
+    encoder.Add(gone_cid, 1, gone.get(), frame_len);
+    std::vector<std::uint8_t> parity(encoder.MaxPayloadSize());
+    const int parity_len = encoder.Build(parity.data(), static_cast<int>(parity.size()));
+    Require(parity_len > 0, "FEC encoder failed to build a 2-entry group");
+    parity.resize(static_cast<std::size_t>(parity_len));
+
+    // Only the present flow frame was cached; the parity carries the missing
+    // frame of gone_cid, so recovery produces it and then rejects it as stale.
+    vmux_net_test_access::FecNoteFrame(*mux, present_cid, 1, present, frame_len, 1000);
+    vmux_net_test_access::FecInputPayload(*mux, parity, 1000);
+
+    Require(!vmux_net_test_access::AckTrackerHas(*mux, gone_cid),
+            "recovered frame for a gone flow leaked an ACK tracker");
+    Require(vmux_net_test_access::AckTrackerCount(*mux) == 0,
+            "stale FEC recovery must not create any ACK tracker");
+}
+
 } // namespace
 
 int main() {
@@ -411,6 +648,10 @@ int main() {
         TestReleaseAckRetryReclaimsTracker();
         TestCapReclaimOnlyEvictsReleasedTrackers();
         TestDroppedClosedFlowFramesDoNotLeakTrackers();
+        TestRejectedFlowFramesDoNotLeakTrackers();
+        TestReackDeliveredRespectsTrackerCap();
+        TestEmptyTxFlowContextsAreErased();
+        TestRecoveredFrameForGoneFlowDoesNotLeakTracker();
         std::cout << "vmux_ack_tracker_cap_reclaim_test: ok" << std::endl;
         return 0;
     }
