@@ -1,7 +1,6 @@
 <script>
-  import { onMount } from 'svelte'
-  import { selectedInstance } from '../lib/stores'
-  import { getInstance, getInstanceLogs, startInstance, stopInstance, restartInstance } from '../lib/api'
+  import { instances, selectedInstance } from '../lib/stores'
+  import { getInstances, getInstance, getInstanceLogs, startInstance, stopInstance, restartInstance } from '../lib/api'
   import { t } from '../lib/i18n.js'
   import StatusBadge from '../lib/components/StatusBadge.svelte'
   import Loading from '../lib/components/Loading.svelte'
@@ -10,11 +9,37 @@
   export let notify
 
   let instance = null
+  let instanceList = []
+  let listLoading = false
   let logs = []
   let loading = true
   let stream = 'all'
 
   $: currentName = $selectedInstance
+
+  async function loadList() {
+    listLoading = true
+    try {
+      const data = await getInstances()
+      instanceList = Array.isArray(data) ? data : []
+      instances.set(instanceList)
+    } catch (error) {
+      notify('error', t('failedToLoadInstance'), error.message)
+    } finally {
+      listLoading = false
+    }
+  }
+
+  function selectInstance(name) {
+    selectedInstance.set(name)
+  }
+
+  function backToList() {
+    selectedInstance.set('')
+    instance = null
+    logs = []
+    loadList()
+  }
 
   function formatDate(value) {
     return value ? new Date(value).toLocaleString() : '—'
@@ -51,11 +76,9 @@
 
   $: if (currentName) {
     load()
+  } else {
+    loadList()
   }
-
-  onMount(() => {
-    if (currentName) load()
-  })
 </script>
 
 <section class="page">
@@ -66,6 +89,7 @@
     </div>
     {#if instance}
       <div class="actions">
+        <button on:click={backToList}>← {t('navInstances')}</button>
         <button on:click={() => act('start')}>{t('instanceStart')}</button>
         <button on:click={() => act('stop')}>{t('instanceStop')}</button>
         <button class="accent" on:click={() => act('restart')}>{t('instanceRestart')}</button>
@@ -74,7 +98,27 @@
   </div>
 
   {#if !currentName}
-    <Empty message={t('selectInstanceHint')} />
+    {#if listLoading}
+      <Loading />
+    {:else if instanceList.length === 0}
+      <Empty message={t('dashboardNoInstances')} />
+    {:else}
+      <div class="instance-list">
+        {#each instanceList as item}
+          <button class="card instance-row" on:click={() => selectInstance(item.name)}>
+            <div>
+              <h2>{item.name}</h2>
+              <p>{item.binary}</p>
+            </div>
+            <div class="instance-meta">
+              <StatusBadge running={item.running} crashed={!item.running && !!item.lastExit && !item.lastExit.success} />
+              <span>{t('instancePID')}: {item.pid || '—'}</span>
+              <span>{t('instanceRestartCount')}: {item.restartCount ?? 0}</span>
+            </div>
+          </button>
+        {/each}
+      </div>
+    {/if}
   {:else if loading}
     <Loading />
   {:else if instance}
@@ -193,6 +237,10 @@
   }
   .actions { gap: 0.65rem; }
   .accent { background: #0d419d; border-color: #0d419d; }
+  .instance-list { display: grid; gap: 0.75rem; }
+  .instance-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; width: 100%; text-align: left; cursor: pointer; }
+  .instance-row:hover { border-color: #0d419d; }
+  .instance-meta { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; color: #8b949e; font-size: 0.85rem; }
   .stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0.8rem; }
   .stat-item { background: #0d1117; border: 1px solid #21262d; border-radius: 10px; padding: 0.65rem 0.85rem; }
   .stat-label { display: block; color: #8b949e; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 0.25rem; }

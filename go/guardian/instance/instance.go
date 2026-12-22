@@ -7,7 +7,7 @@ import (
 )
 
 type instance struct {
-	mu sync.RWMutex
+	mu    sync.RWMutex
 	logMu sync.RWMutex
 
 	cfg Config
@@ -27,6 +27,9 @@ type instance struct {
 	logs            *ringBuffer
 	logSubscribers  map[chan LogEntry]struct{}
 	runtimeStats    map[string]string
+	metrics         []MetricPoint
+	statsStopCh     chan struct{}
+	statsDoneCh     chan struct{}
 }
 
 type ringBuffer struct {

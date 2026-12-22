@@ -29,6 +29,12 @@ func (s *Server) handleRegisterBinary(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if s.authCfg.OnConfigChanged != nil {
+		if err := s.authCfg.OnConfigChanged(); err != nil {
+			Error(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 	Success(w, info)
 }
 
@@ -51,6 +57,12 @@ func (s *Server) handleRemoveBinary(w http.ResponseWriter, r *http.Request) {
 	if err := s.binaryMgr.Remove(r.PathValue("id")); err != nil {
 		Error(w, http.StatusNotFound, err.Error())
 		return
+	}
+	if s.authCfg.OnConfigChanged != nil {
+		if err := s.authCfg.OnConfigChanged(); err != nil {
+			Error(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	Success(w, map[string]bool{"deleted": true})
 }

@@ -15,8 +15,8 @@ import (
 	"time"
 )
 
-var versionRe = regexp.MustCompile(`version:\s*(\S+)`)
-var versionStrRe = regexp.MustCompile(`\b(\d+\.\d+\.\d+\.\d{4,})\b`)
+var versionRe = regexp.MustCompile(`(?i)version:\s*(\S+)`)
+var versionStrRe = regexp.MustCompile(`\b(v?\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9a-fA-F]{6,})?)\b`)
 
 func computeSHA256(path string) (string, error) {
 	file, err := os.Open(path)
@@ -53,10 +53,12 @@ func detectVersion(path string, allowExec bool) string {
 		return "unknown"
 	}
 
-	// Fallback: run the binary and parse version line
+	// Fallback: run the binary with --version and parse version line. A
+	// wrapper/CLI may return a non-zero exit code after printing the banner,
+	// so ignore the exit status and only parse stdout/stderr.
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel2()
-	cmd2 := exec.CommandContext(ctx2, path)
+	cmd2 := exec.CommandContext(ctx2, path, "--version")
 	var buf2 bytes.Buffer
 	cmd2.Stdout = &buf2
 	cmd2.Stderr = &buf2
@@ -66,6 +68,41 @@ func detectVersion(path string, allowExec bool) string {
 	}
 
 	return "unknown"
+}
+
+// resolveBinaryTarget lets a small launcher script (for example a wrapper that
+// invokes a bundled loader/ppp pair) declare the real payload binary via a
+// `# guardian-target=/absolute/path` comment. Size/hash/arch then describe the
+// payload instead of the wrapper script itself.
+func resolveBinaryTarget(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return path
+	}
+	buf := make([]byte, 4096)
+	n, _ := f.Read(buf)
+	_ = f.Close()
+	data := buf[:n]
+	if !bytes.HasPrefix(data, []byte("#!")) {
+		return path
+	}
+	const prefix = "# guardian-target="
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		target := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+		if target == "" || !filepath.IsAbs(target) {
+			return path
+		}
+		stat, err := os.Stat(target)
+		if err != nil || !stat.Mode().IsRegular() || stat.Mode()&0o111 == 0 {
+			return path
+		}
+		return filepath.Clean(target)
+	}
+	return path
 }
 
 func detectArch(path string) string {

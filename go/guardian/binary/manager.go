@@ -22,6 +22,7 @@ type DiscoveredBinary struct {
 type BinaryInfo struct {
 	ID      string    `json:"id"`
 	Path    string    `json:"path"`
+	Target  string    `json:"target,omitempty"`
 	Version string    `json:"version"`
 	SHA256  string    `json:"sha256"`
 	Size    int64     `json:"size"`
@@ -75,7 +76,14 @@ func (m *Manager) register(srcPath string, trusted bool) (*BinaryInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	sha, err := computeSHA256(cleanPath)
+	targetPath := resolveBinaryTarget(cleanPath)
+	targetStat := stat
+	if targetPath != cleanPath {
+		if ts, err := os.Stat(targetPath); err == nil {
+			targetStat = ts
+		}
+	}
+	sha, err := computeSHA256(targetPath)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +91,11 @@ func (m *Manager) register(srcPath string, trusted bool) (*BinaryInfo, error) {
 	if existing, ok := m.items[id]; ok {
 		return &existing, nil
 	}
-	info := BinaryInfo{ID: id, Path: cleanPath, SHA256: sha, Size: stat.Size(), Arch: detectArch(cleanPath), Version: "", AddedAt: time.Now(), Active: len(m.items) == 0, execOK: m.mayExecute(cleanPath, stat, trusted)}
+	targetField := ""
+	if targetPath != cleanPath {
+		targetField = targetPath
+	}
+	info := BinaryInfo{ID: id, Path: cleanPath, Target: targetField, SHA256: sha, Size: targetStat.Size(), Arch: detectArch(targetPath), Version: "", AddedAt: time.Now(), Active: len(m.items) == 0, execOK: m.mayExecute(cleanPath, stat, trusted)}
 	if info.Active {
 		m.activeID = id
 	}
@@ -183,6 +195,99 @@ func (m *Manager) AutoDiscover(dir string) ([]BinaryInfo, error) {
 	}
 
 	return registered, nil
+}
+
+// Restore reloads previously persisted binary records. Files that no longer
+// exist or are no longer executable are skipped; hashes are recomputed so a
+// replaced binary gets a fresh identity while retaining the saved version
+// until background detection refreshes it.
+func (m *Manager) Restore(items []BinaryInfo) int {
+	type pendingVersion struct {
+		id string
+	}
+	restored := 0
+	var pending []pendingVersion
+
+	m.mu.Lock()
+	for _, item := range items {
+		if item.Path == "" {
+			continue
+		}
+		cleanPath := filepath.Clean(item.Path)
+		stat, err := os.Stat(cleanPath)
+		if err != nil || !stat.Mode().IsRegular() || stat.Mode()&0o111 == 0 {
+			continue
+		}
+		targetPath := resolveBinaryTarget(cleanPath)
+		targetStat := stat
+		if targetPath != cleanPath {
+			if ts, err := os.Stat(targetPath); err == nil {
+				targetStat = ts
+			}
+		}
+		sha, err := computeSHA256(targetPath)
+		if err != nil {
+			continue
+		}
+		id := sha[:12]
+		if _, exists := m.items[id]; exists {
+			continue
+		}
+		arch := detectArch(targetPath)
+		addedAt := item.AddedAt
+		if addedAt.IsZero() {
+			addedAt = time.Now()
+		}
+		targetField := ""
+		if targetPath != cleanPath {
+			targetField = targetPath
+		}
+		info := BinaryInfo{
+			ID:      id,
+			Path:    cleanPath,
+			Target:  targetField,
+			Version: item.Version,
+			SHA256:  sha,
+			Size:    targetStat.Size(),
+			Arch:    arch,
+			AddedAt: addedAt,
+			Active:  item.Active,
+			execOK:  m.mayExecute(cleanPath, stat, false),
+		}
+		m.items[id] = info
+		restored++
+		if info.Version == "" && info.execOK {
+			pending = append(pending, pendingVersion{id: id})
+		}
+	}
+
+	activeID := ""
+	for id, item := range m.items {
+		if item.Active {
+			if activeID == "" || item.AddedAt.Before(m.items[activeID].AddedAt) {
+				activeID = id
+			}
+		}
+	}
+	if activeID == "" && len(m.items) > 0 {
+		// Deterministic fallback: oldest record wins.
+		for id, item := range m.items {
+			if activeID == "" || item.AddedAt.Before(m.items[activeID].AddedAt) {
+				activeID = id
+			}
+		}
+	}
+	m.activeID = activeID
+	for id, item := range m.items {
+		item.Active = id == activeID
+		m.items[id] = item
+	}
+	m.mu.Unlock()
+
+	for _, p := range pending {
+		m.DetectVersionAsync(p.id)
+	}
+	return restored
 }
 
 func (m *Manager) Remove(id string) error {

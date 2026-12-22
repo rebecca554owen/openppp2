@@ -1,0 +1,84 @@
+package binary
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestDetectVersionFromWrapperScript(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ppp")
+	script := "#!/bin/sh\necho 'Version:      v2.3.2-d1ce3ae2'\nexit 255\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := detectVersion(path, true); got != "v2.3.2-d1ce3ae2" {
+		t.Fatalf("detectVersion() = %q, want v2.3.2-d1ce3ae2", got)
+	}
+}
+
+func TestRestorePersistsBinaryRecords(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ppp")
+	script := "#!/bin/sh\necho 'Version:      v9.9.9-deadbeef'\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager(dir)
+	info, err := mgr.Register(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := mgr.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("List() len = %d, want 1", len(items))
+	}
+
+	mgr2 := NewManager(dir)
+	if n := mgr2.Restore(items); n != 1 {
+		t.Fatalf("Restore() = %d, want 1", n)
+	}
+	restored, err := mgr2.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(restored) != 1 || restored[0].ID != info.ID || !restored[0].Active {
+		t.Fatalf("restored = %+v, want active %s", restored, info.ID)
+	}
+	if restored[0].Path != path {
+		t.Fatalf("restored path = %q, want %q", restored[0].Path, path)
+	}
+}
+
+func TestWrapperTargetSizeHash(t *testing.T) {
+	dir := t.TempDir()
+	payload := filepath.Join(dir, "payload-ppp")
+	if err := os.WriteFile(payload, []byte("real-binary-content-0123456789"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(dir, "ppp")
+	script := "#!/bin/sh\n# guardian-target=" + payload + "\nexec " + payload + " \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(dir)
+	info, err := mgr.Register(wrapper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := computeSHA256(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size != int64(len("real-binary-content-0123456789")) {
+		t.Fatalf("size = %d, want payload size", info.Size)
+	}
+	if info.SHA256 != want || info.Target != payload {
+		t.Fatalf("sha/target = %q/%q, want %q/%q", info.SHA256, info.Target, want, payload)
+	}
+}

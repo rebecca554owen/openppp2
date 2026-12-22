@@ -17,6 +17,7 @@ func (s *Server) registerRoutes() {
 	mux.HandleFunc("POST /api/v1/instances/{name}/stop", s.handleStopInstance)
 	mux.HandleFunc("POST /api/v1/instances/{name}/restart", s.handleRestartInstance)
 	mux.HandleFunc("GET /api/v1/instances/{name}/logs", s.handleInstanceLogs)
+	mux.HandleFunc("GET /api/v1/instances/{name}/metrics", s.handleInstanceMetrics)
 
 	mux.HandleFunc("GET /api/v1/profiles", s.handleListProfiles)
 	mux.HandleFunc("GET /api/v1/profiles/{name}", s.handleGetProfile)
