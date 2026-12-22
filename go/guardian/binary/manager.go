@@ -290,6 +290,21 @@ func (m *Manager) Restore(items []BinaryInfo) int {
 	return restored
 }
 
+func (m *Manager) Activate(id string) (*BinaryInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.items[id]; !ok {
+		return nil, errors.New("binary not found")
+	}
+	m.activeID = id
+	for key, entry := range m.items {
+		entry.Active = key == id
+		m.items[key] = entry
+	}
+	active := m.items[id]
+	return &active, nil
+}
+
 func (m *Manager) Remove(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

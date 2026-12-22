@@ -82,3 +82,49 @@ func TestWrapperTargetSizeHash(t *testing.T) {
 		t.Fatalf("sha/target = %q/%q, want %q/%q", info.SHA256, info.Target, want, payload)
 	}
 }
+
+func TestActivateSwitchesActiveBinary(t *testing.T) {
+	dir := t.TempDir()
+	mgr := NewManager(dir)
+	makeBin := func(name, body string) *BinaryInfo {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n# "+body+"\necho 'Version: v1.2.3-abcdef'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		info, err := mgr.Register(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	first := makeBin("ppp-a", "a")
+	second := makeBin("ppp-b", "b")
+	if !first.Active || second.Active {
+		t.Fatalf("initial active state unexpected: first=%v second=%v", first.Active, second.Active)
+	}
+	if _, err := mgr.Activate(second.ID); err != nil {
+		t.Fatal(err)
+	}
+	items, err := mgr.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeCount := 0
+	for _, item := range items {
+		if item.ID == second.ID && !item.Active {
+			t.Fatalf("second binary should be active")
+		}
+		if item.ID == first.ID && item.Active {
+			t.Fatalf("first binary should be inactive")
+		}
+		if item.Active {
+			activeCount++
+		}
+	}
+	if activeCount != 1 {
+		t.Fatalf("active count = %d, want 1", activeCount)
+	}
+	if _, err := mgr.Activate("missing"); err == nil {
+		t.Fatal("Activate missing id should fail")
+	}
+}

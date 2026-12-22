@@ -105,6 +105,7 @@ export const getBinaries = () => request('GET', '/binaries')
 export const discoverBinaries = (dir) => request('GET', `/binaries/discover?dir=${encodeURIComponent(dir)}`)
 export const registerBinary = (path) => request('POST', '/binaries', { path })
 export const removeBinary = (id) => request('DELETE', `/binaries/${encodeURIComponent(id)}`)
+export const activateBinary = (id) => request('POST', `/binaries/${encodeURIComponent(id)}/activate`)
 
 function createSseUrl(path) {
   const url = new URL(buildUrl(path), window.location.origin)

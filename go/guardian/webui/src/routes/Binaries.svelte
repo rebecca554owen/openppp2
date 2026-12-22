@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte'
-  import { discoverBinaries, getBinaries, registerBinary, removeBinary } from '../lib/api'
+  import { activateBinary, discoverBinaries, getBinaries, registerBinary, removeBinary } from '../lib/api'
   import { t } from '../lib/i18n.js'
   import Empty from '../lib/components/Empty.svelte'
   import ConfirmDialog from '../lib/components/ConfirmDialog.svelte'
@@ -87,6 +87,16 @@
     registeringPath = ''
   }
 
+  async function activate(binary) {
+    try {
+      await activateBinary(binary.id)
+      notify('success', t('binaryActivated'), binary.version || binary.id)
+      await load()
+    } catch (error) {
+      notify('error', t('activateFailed'), error.message)
+    }
+  }
+
   async function confirmRemove() {
     try {
       await removeBinary(deleting.id)
@@ -143,7 +153,12 @@
               <td>{new Date(binary.addedAt).toLocaleString()}</td>
               <td><span class:active={binary.active} class="badge">{binary.active ? t('active') : t('inactive')}</span></td>
               <td class="path">{binary.path}</td>
-              <td><button class="danger" on:click={() => (deleting = binary)}>{t('remove')}</button></td>
+              <td class="row-actions">
+                {#if !binary.active}
+                  <button class="accent" on:click={() => activate(binary)}>{t('activate')}</button>
+                {/if}
+                <button class="danger" on:click={() => (deleting = binary)}>{t('remove')}</button>
+              </td>
             </tr>
           {/each}
         </tbody>
@@ -229,6 +244,7 @@
   input { min-width: 300px; }
   .danger { background: rgba(248, 81, 73, 0.12); border-color: rgba(248, 81, 73, 0.45); }
   .ghost { background: transparent; }
+  .row-actions { display: flex; gap: 0.5rem; align-items: center; }
   .accent { background: #0d419d; border-color: #0d419d; }
   .muted { color: #8b949e; }
   .overlay {

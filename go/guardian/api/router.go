@@ -31,6 +31,7 @@ func (s *Server) registerRoutes() {
 	mux.HandleFunc("GET /api/v1/binaries/discover", s.handleDiscoverBinaries)
 	mux.HandleFunc("POST /api/v1/binaries", s.handleRegisterBinary)
 	mux.HandleFunc("DELETE /api/v1/binaries/{id}", s.handleRemoveBinary)
+	mux.HandleFunc("POST /api/v1/binaries/{id}/activate", s.handleActivateBinary)
 
 	mux.HandleFunc("GET /api/v1/status", s.handleGuardianStatus)
 	mux.HandleFunc("PUT /api/v1/guardian/config", s.handleSaveGuardianConfig)

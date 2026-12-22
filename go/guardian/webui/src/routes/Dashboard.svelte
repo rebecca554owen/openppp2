@@ -271,6 +271,10 @@
       await loadModalOptions()
       editingName = ''
       form = emptyForm()
+      const activeBinary = binaryList.find((item) => item.active) || binaryList[0]
+      if (activeBinary) {
+        form.binaryId = activeBinary.id
+      }
       showTunSection = false
       showAdvancedSection = false
       profileWarnings = []
