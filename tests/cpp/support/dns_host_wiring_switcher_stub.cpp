@@ -131,7 +131,8 @@ PolicyUpdateService::~PolicyUpdateService() = default;
 }  // namespace policy
 
 route::RouteCoordinator::RouteCoordinator(
-    std::unique_ptr<route::IRoutePlatform>) noexcept {}
+    std::unique_ptr<route::IRoutePlatform>,
+    std::string ownership_scope) noexcept {}
 route::RouteCoordinator::~RouteCoordinator() noexcept = default;
 
 VEthernetNetworkSwitcher::VEthernetNetworkSwitcher(
