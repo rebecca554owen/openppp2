@@ -4,7 +4,9 @@
 #include <chrono>
 #include <cerrno>
 #include <cstdint>
+#include <cstdio>
 #include <sstream>
+#include <string>
 #include <functional>
 #include <thread>
 #include <utility>
@@ -32,16 +34,36 @@ std::string MakeToken(const std::string& lease_id) noexcept {
     return out.str();
 }
 
+std::string LockScopeSuffix(const std::string& lock_scope) noexcept {
+    if (lock_scope.empty()) {
+        return {};
+    }
+    // Deterministic FNV-1a hash keeps the lock name filesystem/event-name safe
+    // while remaining stable across processes for the same instance identity.
+    uint64_t hash = 1469598103934665603ULL;
+    for (unsigned char ch : lock_scope) {
+        hash ^= static_cast<uint64_t>(ch);
+        hash *= 1099511628211ULL;
+    }
+    char buf[24];
+    std::snprintf(buf, sizeof(buf), ".%016llx",
+        static_cast<unsigned long long>(hash));
+    return std::string(buf);
+}
+
 #if defined(_WIN32)
-HANDLE AcquireNativeHandle() noexcept {
+HANDLE AcquireNativeHandle(const std::string& lock_scope) noexcept {
     // The presence of the named object is the lease. Creation and the
     // ERROR_ALREADY_EXISTS check are atomic across threads and processes.
     // Do not use wait/reset: those are separate operations for manual-reset
     // events, and mutex ownership cannot safely move between worker threads.
     // An unsignaled event also prevents older wait-based clients from entering.
+    std::wstring name = L"Global\\OpenPPP2.NetworkControlPlane.v1";
+    for (char ch : LockScopeSuffix(lock_scope)) {
+        name.push_back(static_cast<wchar_t>(ch));
+    }
     SetLastError(ERROR_SUCCESS);
-    HANDLE handle = CreateEventW(nullptr, TRUE, FALSE,
-        L"Global\\OpenPPP2.NetworkControlPlane.v1");
+    HANDLE handle = CreateEventW(nullptr, TRUE, FALSE, name.c_str());
     const DWORD error = GetLastError();
     if (!handle) return nullptr;
     if (error == ERROR_ALREADY_EXISTS) {
@@ -57,19 +79,23 @@ void ReleaseNativeHandle(HANDLE handle) noexcept {
     if (handle) ::CloseHandle(handle);
 }
 #else
-int AcquireNativeHandle() noexcept {
+int AcquireNativeHandle(const std::string& lock_scope) noexcept {
     // Keep this path independent of a running daemon.  flock releases the
     // lease on process death, allowing a later startup recovery attempt.
-    constexpr const char* path = "/tmp/openppp2-network-control-plane-v1.lock";
+    // A scoped instance gets its own lock file so multiple client slots can
+    // run side by side without relying on PrivateTmp mount isolation.
+    const std::string path =
+        "/tmp/openppp2-network-control-plane-v1" +
+        LockScopeSuffix(lock_scope) + ".lock";
     // Linux protected_regular rejects O_CREAT in sticky /tmp when an earlier
     // unprivileged proxy client owns this file, even for a later root client.
     // Open existing files without O_CREAT; create exclusively only if absent.
     constexpr int flags = O_RDWR | O_CLOEXEC | O_NOFOLLOW;
-    int fd = ::open(path, flags);
+    int fd = ::open(path.c_str(), flags);
     if (fd < 0 && errno == ENOENT) {
-        fd = ::open(path, flags | O_CREAT | O_EXCL, 0600);
+        fd = ::open(path.c_str(), flags | O_CREAT | O_EXCL, 0600);
         if (fd < 0 && errno == EEXIST) {
-            fd = ::open(path, flags);
+            fd = ::open(path.c_str(), flags);
         }
     }
     if (fd < 0 || ::flock(fd, LOCK_EX | LOCK_NB) != 0) {
@@ -126,18 +152,19 @@ NetworkOwnershipLease& NetworkOwnershipLease::operator=(
 }
 
 std::optional<NetworkOwnershipLease> NetworkOwnershipLease::Acquire(
-    std::string lease_id) noexcept {
+    std::string lease_id,
+    const std::string& lock_scope) noexcept {
     if (lease_id.empty()) {
         return std::nullopt;
     }
 #if defined(_WIN32)
-    HANDLE handle = AcquireNativeHandle();
+    HANDLE handle = AcquireNativeHandle(lock_scope);
     if (!handle) {
         return std::nullopt;
     }
     const uintptr_t native_handle = reinterpret_cast<uintptr_t>(handle);
 #else
-    const int fd = AcquireNativeHandle();
+    const int fd = AcquireNativeHandle(lock_scope);
     if (fd < 0) {
         return std::nullopt;
     }

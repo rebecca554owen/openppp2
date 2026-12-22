@@ -6,11 +6,13 @@
 
 namespace ppp::app::client::route {
 
-// A process-wide lease for mutations of the host network control plane.
+// A lease for mutations of the host network control plane.
 //
-// The lease is deliberately system scoped: two OpenPPP2 processes must not
-// capture and restore the same default routes concurrently.  Callers should
-// keep the lease alive for the complete apply/rollback lifecycle.
+// An empty lock_scope keeps the historical system-wide lease (one owner for
+// the whole host).  Callers that run multiple isolated client instances on
+// the same host (for example one ppp process per TUN/profile) may pass a
+// stable instance identity such as the client GUID; leases with different
+// scopes then get separate lock files and cannot block each other.
 class NetworkOwnershipLease final {
 public:
     NetworkOwnershipLease() noexcept = default;
@@ -22,7 +24,8 @@ public:
     NetworkOwnershipLease& operator=(NetworkOwnershipLease&& other) noexcept;
 
     static std::optional<NetworkOwnershipLease> Acquire(
-        std::string lease_id) noexcept;
+        std::string lease_id,
+        const std::string& lock_scope = {}) noexcept;
 
     bool IsHeld() const noexcept;
     const std::string& OwnerId() const noexcept { return lease_id_; }

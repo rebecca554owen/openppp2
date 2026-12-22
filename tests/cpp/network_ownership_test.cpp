@@ -59,3 +59,19 @@ BOOST_AUTO_TEST_CASE(ownership_can_be_released_on_a_different_thread) {
     releaser.join();
     BOOST_TEST(route::NetworkOwnershipLease::Acquire("after-move").has_value());
 }
+
+BOOST_AUTO_TEST_CASE(scoped_leases_allow_multiple_instances_without_blocking_each_other) {
+    auto slot1 = route::NetworkOwnershipLease::Acquire("slot1", "guid-slot1");
+    auto slot2 = route::NetworkOwnershipLease::Acquire("slot2", "guid-slot2");
+    BOOST_REQUIRE(slot1.has_value());
+    BOOST_REQUIRE(slot2.has_value());
+    BOOST_TEST(slot1->IsHeld());
+    BOOST_TEST(slot2->IsHeld());
+
+    // The same scope still enforces a single owner.
+    BOOST_TEST(!route::NetworkOwnershipLease::Acquire("slot1-dup", "guid-slot1").has_value());
+
+    slot1.reset();
+    BOOST_TEST(slot2->IsHeld());
+    BOOST_TEST(route::NetworkOwnershipLease::Acquire("slot1-again", "guid-slot1").has_value());
+}
