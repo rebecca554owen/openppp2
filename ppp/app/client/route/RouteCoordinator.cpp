@@ -18,9 +18,10 @@ namespace ppp {
             namespace route {
 
                 RouteCoordinator::RouteCoordinator(
-                    std::unique_ptr<IRoutePlatform> platform) noexcept
+                    std::unique_ptr<IRoutePlatform> platform,
+                    std::string ownership_scope) noexcept
                     : platform_(std::move(platform)),
-                      ownership_(NetworkOwnershipLease::Acquire("route-coordinator")) {
+                      ownership_(NetworkOwnershipLease::Acquire("route-coordinator", ownership_scope)) {
                 }
 
                 const std::string RouteCoordinator::empty_ownership_token_;

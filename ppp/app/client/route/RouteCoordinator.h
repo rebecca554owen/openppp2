@@ -23,7 +23,8 @@ namespace ppp {
                 class RouteCoordinator final {
                 public:
                     explicit RouteCoordinator(
-                        std::unique_ptr<IRoutePlatform> platform) noexcept;
+                        std::unique_ptr<IRoutePlatform> platform,
+                        std::string ownership_scope = {}) noexcept;
                     ~RouteCoordinator() noexcept;
 
                     bool Apply(const std::vector<RouteSpec>& routes) noexcept;

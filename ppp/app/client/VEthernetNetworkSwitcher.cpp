@@ -294,7 +294,11 @@ namespace ppp {
                 , tcp_stack_mode_(tcp_stack_mode)
                 , dns_controller_(std::make_shared<dns::DnsController>(
                     std::make_unique<dns::DnsInterceptor>(), nullptr))
-                , route_coordinator_(std::make_unique<route::RouteCoordinator>(nullptr))
+                , route_coordinator_(std::make_unique<route::RouteCoordinator>(
+                    nullptr,
+                    configuration && !configuration->client.guid.empty()
+                        ? std::string(configuration->client.guid.data(), configuration->client.guid.size())
+                        : std::string()))
                 , address_manager_(std::make_unique<AssignedAddressManager>())
                 , teardown_(std::make_unique<ClientConnectionTeardown>())
                 , connection_opener_(std::make_unique<ClientConnectionOpener>())
