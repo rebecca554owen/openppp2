@@ -686,7 +686,40 @@ struct vmux_net_test_access {
     }
 
     static void ReclaimReleasedRtx(vmux_net& mux, std::uint64_t now) {
-        RunOnStrandVoid(mux, [&]() { mux.reclaim_released_flow_rtx(now); });
+        RunOnStrandVoid(mux, [&]() {
+            (void)mux.reclaim_released_flow_rtx(now, mux.released_flow_rtx_linger_ms_);
+        });
+    }
+
+    static void SetRtxPressureAge(vmux_net& mux, std::uint64_t ms) {
+        RunOnStrandVoid(mux, [&]() { mux.released_flow_rtx_pressure_ms_ = ms; });
+    }
+
+    static void AgeReleasedRtx(vmux_net& mux, std::uint32_t cid, std::uint64_t ms) {
+        RunOnStrandVoid(mux, [&]() {
+            auto it = mux.released_flow_rtx_ticks_.find(cid);
+            if (it != mux.released_flow_rtx_ticks_.end()) {
+                const std::uint64_t now = mux.now_tick();
+                it->second = now > ms ? now - ms : 0;
+            }
+        });
+    }
+
+    static bool TxRtxWindowHold(vmux_net& mux, std::uint32_t cid, std::uint32_t seq, int payload_len) {
+        return RunOnStrand(mux, [&]() {
+            const int frame_len = static_cast<int>(sizeof(vmux_net::vmux_hdr)) + payload_len;
+            auto buf = mux.make_byte_array(frame_len);
+            if (!buf) {
+                throw std::runtime_error("alloc window probe frame");
+            }
+            std::memset(buf.get(), 0, static_cast<std::size_t>(frame_len));
+            auto* h = reinterpret_cast<vmux_net::vmux_hdr*>(buf.get());
+            h->cmd = static_cast<std::uint8_t>(vmux_net::cmd_push);
+            h->connection_id = htonl(cid);
+            h->seq = htonl(seq);
+            vmux_net::tx_packet packet{ buf, frame_len, nullptr };
+            return mux.tx_rtx_window_hold(packet);
+        });
     }
 
     static std::size_t DrainTxFlows(vmux_net& mux, std::size_t max_pops = 100000) {
@@ -1688,6 +1721,62 @@ void TestReleasedFlowRtxReclaimRearmsWhileTxQueued() {
             "reclaim entry must be removed once the flow has no tx frames and no rtx bytes");
 }
 
+void TestFullWindowPressureReclaimsReleasedRtx() {
+    auto mux = MakeMux();
+    vmux::vmux_net_test_access::ConfigureFlowV2(*mux, 1024, 1000);
+    vmux::vmux_net_test_access::EnableFlowReliability(*mux);
+    vmux::vmux_net_test_access::SetRtxWindow(*mux, 4000);
+    vmux::vmux_net_test_access::SetRtxReleaseLinger(*mux, 30000);
+    vmux::vmux_net_test_access::SetRtxPressureAge(*mux, 0);
+
+    constexpr std::uint32_t old_cid = 81;
+    constexpr std::uint32_t new_cid = 82;
+    (void)vmux::vmux_net_test_access::InstallQueueOnlySkt(mux, old_cid);
+    (void)vmux::vmux_net_test_access::InstallQueueOnlySkt(mux, new_cid);
+    Require(vmux::vmux_net_test_access::TrackSentFlow(*mux, old_cid, 1, 3000, 1000), "track old frame");
+    vmux::vmux_net_test_access::ReleaseConnection(*mux, old_cid);
+    Require(vmux::vmux_net_test_access::RtxCidBytes(*mux, old_cid) == 3000,
+            "released flow must keep its rtx bytes before pressure");
+    Require(vmux::vmux_net_test_access::ReleasedRtxCount(*mux) == 1,
+            "released flow must be armed for reclaim");
+
+    // 3000 + 1500 > 4000: the old flow's orphan bytes fill the session window.
+    // Pressure reclaims the released flow and the frame is admitted without parking.
+    Require(!vmux::vmux_net_test_access::TxRtxWindowHold(*mux, new_cid, 1, 1464),
+            "frame must be admitted after pressure reclaim frees the window");
+    Require(vmux::vmux_net_test_access::RtxCidBytes(*mux, old_cid) == 0,
+            "pressure reclaim must erase the released flow's rtx bytes");
+    Require(vmux::vmux_net_test_access::ReleasedRtxCount(*mux) == 0,
+            "pressure reclaim must remove the released-flow entry");
+}
+
+void TestPressureReclaimRespectsGraceAge() {
+    auto mux = MakeMux();
+    vmux::vmux_net_test_access::ConfigureFlowV2(*mux, 1024, 1000);
+    vmux::vmux_net_test_access::EnableFlowReliability(*mux);
+    vmux::vmux_net_test_access::SetRtxWindow(*mux, 4000);
+    vmux::vmux_net_test_access::SetRtxReleaseLinger(*mux, 30000);
+    vmux::vmux_net_test_access::SetRtxPressureAge(*mux, 5000);
+
+    constexpr std::uint32_t old_cid = 83;
+    constexpr std::uint32_t new_cid = 84;
+    (void)vmux::vmux_net_test_access::InstallQueueOnlySkt(mux, old_cid);
+    (void)vmux::vmux_net_test_access::InstallQueueOnlySkt(mux, new_cid);
+    Require(vmux::vmux_net_test_access::TrackSentFlow(*mux, old_cid, 1, 3000, 1000), "track old frame");
+    vmux::vmux_net_test_access::ReleaseConnection(*mux, old_cid);
+
+    Require(vmux::vmux_net_test_access::TxRtxWindowHold(*mux, new_cid, 1, 1464),
+            "fresh released flow must still be held within the pressure grace");
+    Require(vmux::vmux_net_test_access::RtxCidBytes(*mux, old_cid) == 3000,
+            "released flow inside the pressure grace must keep its rtx bytes");
+
+    vmux::vmux_net_test_access::AgeReleasedRtx(*mux, old_cid, 6000);
+    Require(!vmux::vmux_net_test_access::TxRtxWindowHold(*mux, new_cid, 2, 1464),
+            "frame must be admitted once the released flow is past the pressure age");
+    Require(vmux::vmux_net_test_access::RtxCidBytes(*mux, old_cid) == 0,
+            "aged released flow rtx must be reclaimed under pressure");
+}
+
 void TestSktRxCongestionsInitialized() {
     auto mux = MakeMux();
     vmux::vmux_net_test_access::ConfigureFlowV2(*mux, 1024, 1000);
@@ -1764,6 +1853,8 @@ int main() {
         TestStrandAffineSendAndPostRejectOffStrand();
         TestReleasedFlowOrphanRtxReclaimed();
         TestReleasedFlowRtxReclaimRearmsWhileTxQueued();
+        TestFullWindowPressureReclaimsReleasedRtx();
+        TestPressureReclaimRespectsGraceAge();
         TestSktRxCongestionsInitialized();
         std::cout << "vmux_receive_semantics_test: ok" << std::endl;
         return 0;

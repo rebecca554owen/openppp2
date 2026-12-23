@@ -2866,12 +2866,24 @@ namespace vmux {
         // keeps the session alive; the ACK that frees bytes resumes the flow.
         const bool per_flow = (ordering_mode_ == ordering_flow_v2);
         const uint32_t cid = peek_connection_id(packet.buffer, packet.length);
-        const ppp::app::mux::MuxTxAdmit admit = ppp::app::mux::AdmitTxFrame(
-            rtx_.bytes(),
-            per_flow ? rtx_.CidBytes(cid) : 0,
-            charge,
-            rtx_cap_bytes_,
-            per_flow ? rtx_flow_window_bytes_ : 0);
+        auto admit_now = [&]() noexcept {
+            return ppp::app::mux::AdmitTxFrame(
+                rtx_.bytes(),
+                per_flow ? rtx_.CidBytes(cid) : 0,
+                charge,
+                rtx_cap_bytes_,
+                per_flow ? rtx_flow_window_bytes_ : 0);
+        };
+        ppp::app::mux::MuxTxAdmit admit = admit_now();
+        if (admit != ppp::app::mux::MuxTxAdmit::Send && !released_flow_rtx_ticks_.empty()) {
+            // A burst of locally released flows can leave more than a session
+            // window of unacked rtx bytes inside the linger. Rather than park
+            // every new flow until the full linger expires, reclaim the oldest
+            // released-flow bytes now and retry the admission check.
+            if (reclaim_released_flow_rtx(now_tick(), released_flow_rtx_pressure_ms_)) {
+                admit = admit_now();
+            }
+        }
         if (admit == ppp::app::mux::MuxTxAdmit::Send) {
             return false;
         }
@@ -3055,16 +3067,18 @@ namespace vmux {
         return timeout;
     }
 
-    void vmux_net::reclaim_released_flow_rtx(uint64_t now) noexcept {
+    bool vmux_net::reclaim_released_flow_rtx(uint64_t now, uint64_t min_age_ms) noexcept {
         if (ordering_mode_ != ordering_flow_v2 || released_flow_rtx_ticks_.empty()) {
-            return;
+            return false;
         }
+
+        bool reclaimed = false;
 
         for (vmux::unordered_map<uint32_t, uint64_t>::iterator it = released_flow_rtx_ticks_.begin();
              it != released_flow_rtx_ticks_.end();) {
             const uint32_t cid = it->first;
             const uint64_t released = it->second;
-            if (now < released || (now - released) < released_flow_rtx_linger_ms_) {
+            if (now < released || (now - released) < min_age_ms) {
                 ++it;
                 continue;
             }
@@ -3077,7 +3091,11 @@ namespace vmux {
                 // they hold the session send window forever and every new large
                 // flow is parked at tx_rtx_window_hold().
                 rtx_.EraseCid(cid);
+                reclaimed = true;
                 ppp::telemetry::Count("mux.rtx.released.reclaim", 1);
+                if (min_age_ms < released_flow_rtx_linger_ms_) {
+                    ppp::telemetry::Count("mux.rtx.released.reclaim.pressure", 1);
+                }
                 ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "mux",
                     "rtx released-flow reclaim: cid=%u bytes=%u age=%llums",
                     (unsigned)cid, (unsigned)bytes,
@@ -3096,6 +3114,7 @@ namespace vmux {
                 ++it;
             }
         }
+        return reclaimed;
     }
 
     void vmux_net::fail_exhausted_frames(uint64_t now) noexcept {
@@ -3307,7 +3326,7 @@ namespace vmux {
             // deadline: their flow is dead now. The teardown is deferred to
             // here so it never runs inside the send path.
             fail_exhausted_frames(now);
-            reclaim_released_flow_rtx(now);
+            (void)reclaim_released_flow_rtx(now, released_flow_rtx_linger_ms_);
 
             // Send-window backstop: flows parked on the retransmit window are
             // normally resumed by the ACK that frees bytes; bytes freed by a

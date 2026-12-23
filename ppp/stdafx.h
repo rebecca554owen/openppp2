@@ -425,6 +425,7 @@ static constexpr int                                                        PPP_
 static constexpr int                                                        PPP_MUX_RELIABILITY_RTX_FAIL_MARGIN_MS = 5000; /* ms the receiver's gap timeout must outlast the sender's fail deadline, so the sender always fails the flow first */
 static constexpr int                                                        PPP_MUX_RELIABILITY_RTX_EXHAUSTED_BACKOFF_MS = 5000; /* ms re-send spacing once the attempt budget is spent */
 static constexpr int                                                        PPP_MUX_RELEASED_RTX_LINGER_MS = 30000;   /* ms locally released flows keep unacked rtx bytes before they are reclaimed even when PTO is off */
+static constexpr int                                                        PPP_MUX_RELEASED_RTX_PRESSURE_AGE_MS = 1000; /* ms shorter grace used only when a full send window is holding new frames; reclaims released-flow orphans early */
 static constexpr int                                                        PPP_MUX_CLOSED_FLOW_LIFETIME_MS = 30000;    /* ms a finished flow is remembered, so a retransmitted FIN can be acknowledged again */
 static constexpr int                                                        PPP_MUX_RELIABILITY_PTO_INIT    = 500;      /* ms initial probe-timeout before any RTT sample */
 static constexpr int                                                        PPP_MUX_RELIABILITY_PTO_MIN     = 200;      /* ms lower clamp for the probe-timeout */
