@@ -159,7 +159,7 @@ namespace vmux {
 
         packet_queue                                    rx_queue_;          ///< Inbound payload queue pending delivery to local socket.
         int64_t                                         rx_queue_bytes_ = 0; ///< Bytes currently held in rx_queue_ (hard-cap accounting).
-        int64_t                                         rx_congestions_;    ///< Signed congestion counter; negative means backpressure applied.
+        int64_t                                         rx_congestions_ = 0; ///< Queued receive bytes pending the local socket write; drives XON/XOFF.
         uint32_t                                        fc_tx_version_ = 0;      ///< Version stamped on the next XON/XOFF this socket sends.
         uint32_t                                        fc_rx_version_ = 0;      ///< Version of the last peer XON/XOFF applied.
         bool                                            fc_rx_versioned_ = false; ///< True once a versioned peer XON/XOFF was applied.

@@ -717,6 +717,8 @@ namespace vmux {
         uint64_t                                                                    effective_gap_timeout() const noexcept;
         /** @brief Fail the connections of the frames that spent their budget AND aged past the fail deadline. */
         void                                                                        fail_exhausted_frames(uint64_t now) noexcept;
+        /** @brief Reclaim unacked rtx bytes of flows released locally that never got ACKed (strand-affine). */
+        void                                                                        reclaim_released_flow_rtx(uint64_t now) noexcept;
         /** @brief Remember a finished flow so its retransmitted frames are acknowledged instead of refused. */
         void                                                                        remember_closed_flow(uint32_t connection_id, uint32_t last_dsn, uint64_t now) noexcept;
         /** @brief Remember a finished flow from its receive context, if it still has one. */
@@ -1062,6 +1064,7 @@ namespace vmux {
         uint64_t                                                                    rtx_fail_grace_ms_ = (uint64_t)PPP_MUX_RELIABILITY_RTX_FAIL_GRACE_MS; ///< A frame that spent its attempt budget stays unacknowledged this long before its flow is failed.
         uint64_t                                                                    rtx_fail_margin_ms_ = (uint64_t)PPP_MUX_RELIABILITY_RTX_FAIL_MARGIN_MS; ///< The receiver's gap timeout outlasts the sender's fail deadline by this much.
         uint64_t                                                                    rtx_exhausted_backoff_ms_ = (uint64_t)PPP_MUX_RELIABILITY_RTX_EXHAUSTED_BACKOFF_MS; ///< Re-send spacing once the attempt budget is spent.
+        uint64_t                                                                    released_flow_rtx_linger_ms_ = (uint64_t)PPP_MUX_RELEASED_RTX_LINGER_MS; ///< Grace before a locally released flow's orphaned rtx bytes are reclaimed.
         uint64_t                                                                    ack_delay_ms_ = (uint64_t)PPP_MUX_RELIABILITY_ACK_DELAY;  ///< Delayed-ACK wait in ms (from config).
         uint64_t                                                                    reliability_gap_timeout_ms_ = (uint64_t)PPP_MUX_RELIABILITY_GAP_TIMEOUT; ///< Gap timeout when reliability is active (from config).
         int                                                                         fec_group_k_ = PPP_MUX_FEC_GROUP;       ///< Data frames per FEC parity group (from config).
@@ -1071,6 +1074,7 @@ namespace vmux {
         ppp::app::mux::MuxRetransmitBuffer                                          rtx_;               ///< Sender-side retransmit buffer (strand-affine).
         vmux::unordered_map<uint32_t, ppp::app::mux::MuxAckTracker>                 ack_trackers_;      ///< Received-sequence trackers; cid 0 = compat global space (strand-affine).
         vmux_closed_flow_map                                                        closed_flows_;      ///< Recently finished flows, so a retransmitted FIN is acknowledged again (strand-affine).
+        vmux::unordered_map<uint32_t, uint64_t>                                     released_flow_rtx_ticks_; ///< Locally released flow cid -> release tick; orphaned rtx bytes are reclaimed after the linger (strand-affine).
         uint32_t                                                                    ack_pending_count_ = 0;      ///< Reliable frames received since the last emitted ACK.
         uint64_t                                                                    ack_first_pending_tick_ = 0; ///< Tick the oldest un-ACKed frame arrived (delayed-ACK base).
         uint64_t                                                                    ack_last_sent_tick_ = 0;    ///< Tick the last ACK frame was emitted (suppresses redundant immediate ACKs).

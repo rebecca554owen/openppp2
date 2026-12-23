@@ -545,6 +545,7 @@ namespace vmux {
             }
             rtx_.Clear();
             rtx_pending_.clear();
+            released_flow_rtx_ticks_.clear();
             ack_trackers_.clear();
             ack_pending_count_ = 0;
             ack_first_pending_tick_ = 0;
@@ -3054,6 +3055,49 @@ namespace vmux {
         return timeout;
     }
 
+    void vmux_net::reclaim_released_flow_rtx(uint64_t now) noexcept {
+        if (ordering_mode_ != ordering_flow_v2 || released_flow_rtx_ticks_.empty()) {
+            return;
+        }
+
+        for (vmux::unordered_map<uint32_t, uint64_t>::iterator it = released_flow_rtx_ticks_.begin();
+             it != released_flow_rtx_ticks_.end();) {
+            const uint32_t cid = it->first;
+            const uint64_t released = it->second;
+            if (now < released || (now - released) < released_flow_rtx_linger_ms_) {
+                ++it;
+                continue;
+            }
+
+            const size_t bytes = rtx_.CidBytes(cid);
+            if (bytes > 0) {
+                // The flow was released locally and the peer never acknowledged
+                // these frames. With PTO off (the default on reliable carriers)
+                // the retransmit budget never advances, so without this sweep
+                // they hold the session send window forever and every new large
+                // flow is parked at tx_rtx_window_hold().
+                rtx_.EraseCid(cid);
+                ppp::telemetry::Count("mux.rtx.released.reclaim", 1);
+                ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "mux",
+                    "rtx released-flow reclaim: cid=%u bytes=%u age=%llums",
+                    (unsigned)cid, (unsigned)bytes,
+                    (unsigned long long)(now - released));
+            }
+
+            const bool tx_pending = tx_flows_.find(cid) != tx_flows_.end();
+            if (!tx_pending && rtx_.CidBytes(cid) == 0) {
+                it = released_flow_rtx_ticks_.erase(it);
+            }
+            else {
+                // Frames may still be queued/sent after this sweep; re-arm so
+                // any frames that are sent now and never acknowledged are
+                // reclaimed on a later sweep instead of leaking again.
+                it->second = now;
+                ++it;
+            }
+        }
+    }
+
     void vmux_net::fail_exhausted_frames(uint64_t now) noexcept {
         std::vector<std::uint64_t> exhausted;
         rtx_.CollectExhausted(now, rtx_max_attempts_, rtx_fail_after_ms(), exhausted);
@@ -3263,6 +3307,7 @@ namespace vmux {
             // deadline: their flow is dead now. The teardown is deferred to
             // here so it never runs inside the send path.
             fail_exhausted_frames(now);
+            reclaim_released_flow_rtx(now);
 
             // Send-window backstop: flows parked on the retransmit window are
             // normally resumed by the ACK that frees bytes; bytes freed by a
@@ -3319,6 +3364,7 @@ namespace vmux {
         if (ordering_mode_ == ordering_flow_v2) {
             if (!keep_frames) {
                 rtx_.EraseCid(connection_id);
+                released_flow_rtx_ticks_.erase(connection_id);
             }
             // The tracker for this cid may still hold acknowledgements that
             // were QUEUED but never flushed: the delayed-ACK window is short
@@ -4251,6 +4297,13 @@ namespace vmux {
                     // flow that never gets that far is failed by the retransmit
                     // budget, which releases them as well.
                     release_flow_reliability_state(connection_id, /*keep_frames*/ true);
+                    if (ordering_mode_ == ordering_flow_v2 && reliability_on_) {
+                        const bool has_rtx = rtx_.CidBytes(connection_id) > 0;
+                        const bool has_tx = tx_flows_.find(connection_id) != tx_flows_.end();
+                        if (has_rtx || has_tx) {
+                            released_flow_rtx_ticks_[connection_id] = now_tick();
+                        }
+                    }
                 }
             }
         }
