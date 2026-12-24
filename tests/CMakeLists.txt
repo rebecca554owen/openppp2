@@ -1,5 +1,11 @@
 include(FetchContent)
 
+# The root uses -Bstatic for non-sanitized, non-Darwin GNU-style links.
+# Keep the fetched GTest archives compatible without changing the parent scope/cache.
+if(NOT PLATFORM_SYSTEM_DARWIN AND NOT MSVC AND NOT (ENABLE_ASAN OR ENABLE_UBSAN OR ENABLE_TSAN))
+    set(BUILD_SHARED_LIBS OFF)
+endif()
+
 set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_Declare(
     googletest
