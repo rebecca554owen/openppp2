@@ -1,6 +1,9 @@
 #include <ppp/app/protocol/MappingPortConnectReentrancy.h>
 
 #include <atomic>
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <cassert>
 #include <memory>
 #include <unordered_map>

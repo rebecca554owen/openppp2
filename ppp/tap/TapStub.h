@@ -6,6 +6,7 @@
  */
 
 #include <ppp/tap/ITap.h>
+#include <atomic>
 
 namespace ppp {
     namespace tap {
@@ -24,6 +25,7 @@ namespace ppp {
             bool IsOpen() noexcept override;
             bool SetInterfaceMtu(int mtu) noexcept override;
             bool Open() noexcept override;
+            void Dispose() noexcept override;
             bool Output(const std::shared_ptr<Byte>& packet, int packet_size) noexcept override;
             bool Output(const void* packet, int packet_size) noexcept override;
 
@@ -31,7 +33,8 @@ namespace ppp {
                 const std::shared_ptr<boost::asio::io_context>& context) noexcept;
 
         private:
-            bool opened_ = false;
+            enum class State { Initial, Open, Closed };
+            std::atomic<State> state_{State::Initial};
         };
     }
 }

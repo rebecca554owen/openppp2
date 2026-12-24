@@ -929,7 +929,7 @@ namespace ppp
             if (wstr_out.size() > 0)
             {
                 _bstr_t bstr_out(wstr_out.data());
-                str_out = VARIANT_string(bstr_out.GetBSTR());
+                str_out = VARIANT_copy_bstr(bstr_out.GetBSTR());
             }
 
             return str_out;

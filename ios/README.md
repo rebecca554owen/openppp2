@@ -84,17 +84,10 @@ The outputs default to `bin/openssl-ios/`. A simulator with a different architec
 
 The `OpenPPP2PacketTunnelBridge.h` API creates and owns an iOS TAP facade, accepts packet input from Swift, emits packet output through callbacks, and exposes start/stop, link-state, runtime-snapshot, diagnostic, telemetry, and optional P2P transport hooks. `TapIos` is driven by `NEPacketTunnelFlow` in a Network Extension.
 
-This bridge is coupled to the checked-in host app and extension. It is not documented as a stable external ABI: changes require coordinated C++, bridge-header, module-map, Swift adapter, and device-tunnel testing.
+The sketches under `Examples/PacketTunnelProvider/` are not application targets and do not start the full configured runtime. Use the adapter and provider under `App/OpenPPP2PacketTunnel/` when working on the actual app. This bridge is coupled to the checked-in host app and extension. It is not documented as a stable external ABI: changes require coordinated C++, bridge-header, module-map, Swift adapter, and device-tunnel testing.
 
 ## App, signing, and packaging
 
-The actual host app and Network Extension live in [App/README.md](App/README.md). In particular:
-
-- a normal device VPN install requires an Apple-signed app/extension with the appropriate Network Extension and App Group entitlements;
-- `ios/sign-device-app.sh` signs an existing `OpenPPP2.app` bundle (including any embedded `.dylib` / `.debug.dylib`, `.framework`, and `OpenPPP2PacketTunnel.appex` with their entitlements and provisioning profiles) for ad-hoc device install;
-- `App/build-unsigned.sh` can build/package an unsigned IPA container, but that does not make it installable as a normal iOS VPN app;
-- `App/run-tests.sh` runs `swift test` in `ios/App/` for the `OpenPPP2LogicTests` host-app logic target;
-- `package-ipa.sh` and `sign-and-package-ipa.sh` package an existing `.app` bundle; they do not remove the need for correct provisioning;
-- `package-ipk.sh` and fake-sign options are custom-install workflows, not normal App Store or device-distribution instructions.
+Use the [app guide](App/README.md#build-modes) for signing, entitlements, building packages, and [logic tests](App/README.md#focused-logic-tests). An unsigned IPA is not a normal device VPN distribution. `ios/package-ipa.sh` packages an existing .app, and `package-ipk.sh` and fake-sign options are custom-install workflows, not normal App Store or device-distribution instructions.
 
 Treat all generated `build/` and `bin/` outputs as local build artifacts. Verify an actual connection, packet flow, and teardown on an entitled device before depending on a build.

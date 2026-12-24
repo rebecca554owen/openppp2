@@ -22,8 +22,7 @@ namespace ppp
          * @param memory_size Total target memory size in bytes.
          */
         BufferswapAllocator::BufferswapAllocator(const ppp::string& path, uint64_t memory_size) noexcept
-            : block_count_(0)
-            , memory_size_(0)
+            : memory_size_(0)
         {
 #if defined(_WIN32)
             if (memory_size > 0)
@@ -87,7 +86,6 @@ namespace ppp
                     }
 
                     blocks_.emplace_back(bufffer_block);
-                    block_count_++;
                     memory_size_ += bufffer_block->GetMemorySize();
                 }
             }

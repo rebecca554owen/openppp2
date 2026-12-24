@@ -1,6 +1,6 @@
 """Integrity-preserving TCP workloads used by the strict multipath suite."""
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import socket
@@ -10,34 +10,11 @@ import threading
 import time
 from pathlib import Path
 
-from payload import SOCKS_PORT, connect as connect_via_socks, exact, socks_handshake
+from payload import SOCKS_PORT, connect as connect_via_socks, exact, socks_handshake, run_workers
 
 
 CHUNK = 32768
 IO_TIMEOUT = 120
-
-
-def run_workers(items, work):
-    """Run stream workers and unblock siblings when one worker fails."""
-    pool = ThreadPoolExecutor(max_workers=len(items))
-    futures = {pool.submit(work, item): index for index, item in enumerate(items)}
-    results = [None] * len(items)
-    try:
-        for future in as_completed(futures):
-            results[futures[future]] = future.result()
-    except BaseException:
-        for _, stream, *_ in items:
-            try:
-                stream.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-            stream.close()
-        for future in futures:
-            future.cancel()
-        pool.shutdown(wait=False, cancel_futures=True)
-        raise
-    pool.shutdown(wait=True)
-    return results
 
 
 def quick_ack(stream: socket.socket) -> None:

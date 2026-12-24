@@ -53,7 +53,9 @@ namespace ppp {
                     auto obj = std::move(tail->second);
                     objects.erase(tail);
 
-                    IDisposable::Dispose(*obj);
+                    if (obj) {
+                        IDisposable::Dispose(*obj);
+                    }
                 }
 
                 return (int)release_object_keys.size();

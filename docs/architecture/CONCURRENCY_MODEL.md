@@ -35,7 +35,7 @@ Cached buffers are 64 KiB for the default and worker contexts. The scheduler con
 
 ## Asynchrony and serialization
 
-`YieldContext` is the project’s custom stackful coroutine wrapper built on Boost.Context (`make_fcontext` / `jump_fcontext`). Its default stack size is 128 KiB. VMUX also has separate code that uses `boost::asio::spawn`; do not write as if all asynchronous code uses one coroutine mechanism.
+`YieldContext` is the project’s custom stackful coroutine wrapper using the selected L0 context backend (Boost fcontext by default; optional corocc as above). Its default stack size is 128 KiB. VMUX also has separate code that uses `boost::asio::spawn`; do not write as if all asynchronous code uses one coroutine mechanism.
 
 A strand serializes handlers only when a caller supplies one. `Executors::Post` and `YieldContext::Spawn` both accept an optional strand. `ShiftToScheduler()` creates a strand while moving an open TCP socket into the scheduler context, but this does not prove that every object, callback, or session in the program is strand-bound.
 

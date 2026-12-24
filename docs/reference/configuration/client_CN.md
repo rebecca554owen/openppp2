@@ -69,7 +69,7 @@
 
 **类型：**bool · **省略时：**`false`
 
-与 `--mode=proxy` 等效：只开本地 HTTP / SOCKS 代理，不接管系统路由和 DNS。
+选择 proxy-only 运行时（本地 HTTP / SOCKS 代理，不接管桌面宿主路由和 DNS），不改变进程角色。权限及预检差异见[两种开启方式](../../guides/PROXY_MODE_CN.md)。
 
 ### `http-proxy.bind` / `http-proxy.port`
 

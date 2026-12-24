@@ -10,7 +10,7 @@
 
 ## 运行时概览
 
-根 CMake 目标构建原生 `ppp` 可执行程序，并链接树内的 `openppp2_lib` 静态库。可执行入口刻意保持很薄：
+根 CMake 目标构建原生 `ppp` 可执行程序，并链接树内的 `openppp2_lib` 静态库。常规运行时入口刻意保持很薄；此前 `main.cpp` 分派独立网络恢复和离线策略 CLI：
 
 ```text
 main.cpp
@@ -32,7 +32,7 @@ main.cpp
 | 共享底层代码 | `common/` | 原生目标使用的嵌入式与共享支持代码 |
 | 平台适配 | `windows/`、`linux/`、`darwin/` | 由构建目标选择的设备、路由和宿主集成 |
 | Android / iOS 集成 | `android/`、`ios/` | 嵌入或桥接原生运行时的平台宿主 |
-| 桌面客户端 | `desktop/client/` | 启动原生进程并消费统计输出的独立桌面 UI |
+| 桌面客户端 | `desktop/core/`、`desktop/native/`、`desktop/client/` | 共享 Rust service、Slint GUI 与 Tauri 备用端启动原生进程并消费统计输出 |
 | Go 服务 | `go/` | 可选的管理相关服务；非托管原生隧道并不依赖它 |
 
 它们都在本树中，但不是 C++ 隧道运行时的可互换 owner。规范的会话 owner 仍是原生的 `VEthernet*` 与 `VirtualEthernet*` 类。

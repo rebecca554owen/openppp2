@@ -70,14 +70,19 @@ class RepositoryLayoutTests(unittest.TestCase):
         )
 
     def test_route_public_header_cannot_expose_switcher(self) -> None:
-        root = self.fixture(
-            {
-                "ppp/app/client/route/Bad.h": (
-                    "class VEthernetNetworkSwitcher;\n"
-                ),
-            }
-        )
-        self.assert_violation(root, "route/DNS public API exposes concrete host")
+        for relative in (
+            "ppp/app/client/route/Bad.h",
+            "ppp/app/client/route/RouteHost.h",
+        ):
+            with self.subTest(relative=relative):
+                root = self.fixture(
+                    {
+                        relative: (
+                            "class VEthernetNetworkSwitcher;\n"
+                        ),
+                    }
+                )
+                self.assert_violation(root, "route/DNS public API exposes concrete host")
 
     def test_route_public_header_cannot_expose_windows_mib_type(self) -> None:
         root = self.fixture(
@@ -160,22 +165,34 @@ class RepositoryLayoutTests(unittest.TestCase):
         self.assertIn("route_coordinator_->RollbackApplied()", apply)
 
     def test_dns_public_header_cannot_expose_exchanger(self) -> None:
-        root = self.fixture(
-            {
-                "ppp/app/client/dns/Bad.h": "class VEthernetExchanger;\n",
-            }
-        )
-        self.assert_violation(root, "route/DNS public API exposes concrete host")
+        for relative in (
+            "ppp/app/client/dns/Bad.h",
+            "ppp/app/client/dns/DnsHost.h",
+            "ppp/app/client/dns/DnsInterceptor.h",
+            "ppp/app/client/dns/DnsUdpRelay.h",
+        ):
+            with self.subTest(relative=relative):
+                root = self.fixture(
+                    {
+                        relative: "class VEthernetExchanger;\n",
+                    }
+                )
+                self.assert_violation(root, "route/DNS public API exposes concrete host")
 
     def test_route_ports_cannot_return_mutable_container_pointer(self) -> None:
-        root = self.fixture(
-            {
-                "ppp/app/client/route/Bad.h": (
-                    "ppp::function<ppp::unordered_set<uint32_t>*()> values;\n"
-                ),
-            }
-        )
-        self.assert_violation(root, "mutable container pointer in public API")
+        for relative in (
+            "ppp/app/client/route/Bad.h",
+            "ppp/app/client/route/RouteHost.h",
+        ):
+            with self.subTest(relative=relative):
+                root = self.fixture(
+                    {
+                        relative: (
+                            "ppp::function<ppp::unordered_set<uint32_t>*()> values;\n"
+                        ),
+                    }
+                )
+                self.assert_violation(root, "mutable container pointer in public API")
 
     def test_new_inc_fragment_is_rejected(self) -> None:
         root = self.fixture(

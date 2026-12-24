@@ -326,6 +326,9 @@ for stack in "${STACK_LIST[@]}"; do [[ "$stack" == native || "$stack" == lwip ||
 for tap_gso in "${TAP_GSO_LIST[@]}"; do [[ "$tap_gso" == off || "$tap_gso" == on ]] || { echo "unsupported TAP GSO mode: $tap_gso" >&2; exit 2; }; done
 for p in "${P_LIST[@]}"; do [[ "$p" =~ ^[1-9][0-9]*$ ]] || { echo "invalid P: $p" >&2; exit 2; }; done
 for direction in "${DIRECTION_LIST[@]}"; do [[ "$direction" == ul || "$direction" == dl ]] || { echo "unsupported direction: $direction" >&2; exit 2; }; done
+# P/direction select artifact directory names; use --rounds for repeated cells.
+[[ "$(printf '%s\n' "${P_LIST[@]}" | sort -u | wc -l)" -eq "${#P_LIST[@]}" ]] || { echo "duplicate P in matrix" >&2; exit 2; }
+[[ "$(printf '%s\n' "${DIRECTION_LIST[@]}" | sort -u | wc -l)" -eq "${#DIRECTION_LIST[@]}" ]] || { echo "duplicate direction in matrix" >&2; exit 2; }
 
 list_contains() {
   local needle="$1"

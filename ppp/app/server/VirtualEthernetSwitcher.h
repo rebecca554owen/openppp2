@@ -669,8 +669,6 @@ namespace ppp {
                  * @return True if the ruleset is loaded without errors.
                  */
                 bool                                                    CreateFirewall(const ppp::string& path) noexcept;
-                /** @brief Closes and nullifies all entries in `acceptors_[]`. */
-                void                                                    CloseAllAcceptors() noexcept;
                 /** @brief Creates all configured TCP acceptors and starts their accept loops. */
                 bool                                                    CreateAllAcceptors() noexcept;
                 /** @brief Cancels the global maintenance timer if it is running. */

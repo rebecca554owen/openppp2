@@ -34,7 +34,7 @@ transfer 与 sanitizer 语义见 [ADR 0003](../adr/0003-corocc-coroutine-backend
 
 ## 异步与串行化
 
-`YieldContext` 是项目自定义的有栈协程封装，构建于 Boost.Context 的 `make_fcontext` / `jump_fcontext`，默认栈大小为 128 KiB。VMUX 还有单独使用 `boost::asio::spawn` 的代码，不能把全部异步代码写成只使用一种协程机制。
+`YieldContext` 是项目自定义的有栈协程封装，使用所选 L0 context backend（默认 Boost fcontext，可选 corocc 见上文），默认栈大小为 128 KiB。VMUX 还有单独使用 `boost::asio::spawn` 的代码，不能把全部异步代码写成只使用一种协程机制。
 
 只有调用方提供 strand 时，strand 才会串行化 handler。`Executors::Post` 与 `YieldContext::Spawn` 都接收可选 strand。`ShiftToScheduler()` 在将一个打开的 TCP socket 迁移至 scheduler context 时创建 strand，但这不能证明程序中所有对象、回调或会话都绑定了 strand。
 

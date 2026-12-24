@@ -264,7 +264,7 @@ python3 tools/docs_site.py build
 python3 -m unittest discover -s tests/tooling -v
 ```
 
-`tests/tooling/*` houses the Python `unittest` architectural, static-wiring, documentation, CI-contract, and runtime-contract checks run in CI.
+The local discovery command above covers the repository’s `tests/tooling/test_*.py` suites. Hosted workflows invoke a selected subset and the runtime-contract helper; the workflow and helper at the tested revision, not the local discovery command, define which checks ran.
 
 ## Other checked-in component tests
 
@@ -349,6 +349,6 @@ Windows MSBuild accepts `/p:OpenPPP2EnableSimd=false` to remove `__SIMD__`.
 
 The control-plane lifecycle contract, issue decomposition, and platform acceptance limits are documented in [VPN Network Lifecycle Contract](../architecture/NETWORK_LIFECYCLE_CONTRACT.md). Offline tests and real-system tests are separate evidence; passing CTest does not verify Windows DNS, route, or proxy restoration on a host.
 
-`.github/workflows/test.yml` is the primary unit-test workflow. It runs the standalone C++/coverage path (including `tools/check_include_boundaries.sh`, `tools/check_vcxproj_sources.sh`, `tools/check_repository_layout.py`, `tools/check_docs.py`, `tests/tooling/*`, `tools/prepare_xtcp.sh` + upstream XTCP tests, and Linux namespace route/DNS rollback), a separate full-suite ThreadSanitizer job, lifecycle sanitizers, P2P v2 isolated ASan/UBSan, Guardian and Go checks, Desktop Client frontend and Rust checks (`desktop-rust` on Ubuntu and Windows via `npm ci`, `npm test`, `npm run build`, and `cargo test --locked`), Flutter tests, and iOS logic tests.
+`.github/workflows/test.yml` is the primary unit-test workflow. It runs the standalone C++/coverage path (including `tools/check_include_boundaries.sh`, `tools/check_vcxproj_sources.sh`, `tools/check_repository_layout.py`, `tools/check_docs.py`, its selected `tests/tooling` checks, `tools/prepare_xtcp.sh` + upstream XTCP tests, and Linux namespace route/DNS rollback), a separate full-suite ThreadSanitizer job, lifecycle sanitizers, P2P v2 isolated ASan/UBSan, Guardian and Go checks, Desktop Client frontend and Rust checks (`desktop-rust` on Ubuntu and Windows via `npm ci`, `npm test`, `npm run build`, and `cargo test --locked`), Flutter tests, and iOS logic tests.
 
 Native build workflows are separate from that unit workflow. Read the relevant workflow before calling a platform or feature combination CI-covered.

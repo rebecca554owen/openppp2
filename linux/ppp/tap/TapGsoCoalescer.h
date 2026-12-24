@@ -242,8 +242,16 @@ private:
 
 public:
 
+    // An existing timer may have been armed for a run that Push() replaced.
+    uint64_t remaining_hold_ns(uint64_t now_ns = NowNs()) const noexcept {
+        if (count_ == 0) return 0;
+        if (now_ns <= started_ns_) return hold_ns_;
+        const uint64_t age = now_ns - started_ns_;
+        return age >= hold_ns_ ? 0 : hold_ns_ - age;
+    }
+
     bool FlushExpired(uint64_t now_ns = NowNs()) noexcept {
-        return count_ == 0 || now_ns - started_ns_ < hold_ns_ || Flush(FlushReason::Timeout, now_ns);
+        return count_ == 0 || remaining_hold_ns(now_ns) != 0 || Flush(FlushReason::Timeout, now_ns);
     }
 
     bool Flush(FlushReason reason = FlushReason::Explicit, uint64_t now_ns = NowNs()) noexcept {

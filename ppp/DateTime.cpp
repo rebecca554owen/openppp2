@@ -71,11 +71,11 @@ namespace ppp
                 int min_diff  = local->tm_min - gmt->tm_min;
 
                 /** @details Corrects cross-day wrap-around between local and UTC. */
-                if (local->tm_yday > gmt->tm_yday) 
+                if (local->tm_year > gmt->tm_year || (local->tm_year == gmt->tm_year && local->tm_yday > gmt->tm_yday))
                 {
                     hour_diff += 24;
                 }
-                elif (local->tm_yday < gmt->tm_yday) 
+                elif (local->tm_year < gmt->tm_year || (local->tm_year == gmt->tm_year && local->tm_yday < gmt->tm_yday))
                 {
                     hour_diff -= 24;
                 }

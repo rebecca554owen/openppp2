@@ -873,8 +873,10 @@ print(f'in_band_echo_latency_samples={len(records)}')
 print(f'in_band_echo_latency_successes={len(successes)}')
 print(f'in_band_echo_latency_failures={len(failures)}')
 for percentile_value in (50, 95, 99):
-    print(f'in_band_echo_latency_p{percentile_value}_us={percentile(successes, percentile_value) / 1000:.3f}')
-print(f'in_band_echo_latency_max_us={max(successes, default=0) / 1000:.3f}')
+    latency = f'{percentile(successes, percentile_value) / 1000:.3f}' if successes else 'NA'
+    print(f'in_band_echo_latency_p{percentile_value}_us={latency}')
+maximum = f'{max(successes) / 1000:.3f}' if successes else 'NA'
+print(f'in_band_echo_latency_max_us={maximum}')
 PY
 fi
 

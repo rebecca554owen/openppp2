@@ -565,8 +565,6 @@ BOOST_AUTO_TEST_CASE(borrow_credit_plan_total_never_exceeds_session_window) {
     BOOST_TEST(second->target_bytes > share);
     BOOST_TEST(second->target_bytes < high_demand);
     BOOST_TEST(low->target_bytes + first->target_bytes +
-        second->target_bytes <= window);
-    BOOST_TEST(low->target_bytes + first->target_bytes +
         second->target_bytes == window);
     std::uint64_t total_borrow = 0;
     for (const auto& allocation : allocations) {

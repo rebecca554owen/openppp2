@@ -11,7 +11,7 @@
 This directory is the Android client that is shipped with this OpenPPP2 tree. It is a Flutter application backed by an Android `VpnService` and the bundled native `libopenppp2.so`; it is not a standalone SDK or a replacement for the native command-line runtime.
 
 > **Audience:** Flutter/Android developers, JNI/native maintainers, and evaluators testing the client on a disposable device.
-> **Supported status:** Experimental platform surface; the checked-in native artifact is arm64-v8a only, and no universal device or release support is claimed.
+> **Supported status:** Experimental platform surface; the native library is supplied separately; no universal device or release support is claimed.
 > **Build/runtime boundary:** This directory builds the Flutter app, Android `VpnService`, and JNI bridge around `libopenppp2.so`; a successful build does not establish a working VPN session or replace the native command-line runtime.
 > **Canonical next page:** [Technical guide](debug.md) for the current lifecycle, JNI boundary, and troubleshooting signals.
 
@@ -19,7 +19,7 @@ This directory is the Android client that is shipped with this OpenPPP2 tree. It
 
 - Flutter UI and profile/settings code in `lib/`.
 - Android activity, VPN service, state mirror, and JNI declarations in `android/app/src/main/`.
-- A packaged native library at `android/app/src/main/jniLibs/arm64-v8a/libopenppp2.so`.
+- `android/app/src/main/jniLibs/<ABI>/libopenppp2.so`: local packaging input, not a tracked file.
 - Native Android CMake sources and the ABI-oriented `build.sh` helper at this directory level.
 
 The UI currently has Home, launch-options, profiles, and settings areas. The profile manager and selector support search and recovery from empty results. The editor puts common fields first, then encryption, local proxy and explicit Raw JSON; leaving with unsaved changes is guarded. Launch options, per-app proxy, settings and telemetry distinguish saved values, next-connection applicability and privacy/diagnostic scope. Treat the client as an experimental platform surface: validate a real connection and the device's VPN behavior before relying on it operationally.
@@ -28,18 +28,7 @@ Home separates connection status from the selected profile's saved settings. The
 
 ## Startup and runtime path
 
-```text
-Flutter VpnService.connect(configJson, vpnOptions)
-  -> MethodChannel "supersocksr.ppp/vpn"
-  -> MainActivity requests Android VPN permission when needed
-  -> PppVpnService in the private :vpn process
-  -> VpnService.Builder establishes a TUN interface
-  -> JNI configures and runs libopenppp2.so
-  -> native callbacks and a service poller mirror runtime state to app files
-  -> Flutter polls the mirror while the app is visible
-```
-
-`PppVpnService` is deliberately declared in a separate `:vpn` process. The UI therefore does not read native state directly: it asks the activity for a mirrored runtime snapshot, link state, heartbeat, or last error. See [the technical guide](debug.md) before changing that lifecycle or any JNI signature.
+Flutter calls the activity via MethodChannel; the VPN service runs in `:vpn` and mirrors native state to files. See [the technical guide](debug.md#connection-lifecycle) for the exact startup and JNI handoff, and [state delivery](debug.md#state-delivery-and-liveness) for diagnostics.
 
 ## Work on the Flutter application
 
@@ -50,7 +39,7 @@ flutter pub get
 flutter test
 ```
 
-A device run/build also needs a native library whose ABI matches the active Android Gradle configuration. The checked-in `jniLibs` directory currently contains an `arm64-v8a` library; do not assume that this also covers every emulator or build variant.
+A clean checkout does not contain `libopenppp2.so` in `jniLibs`. In [app/build.gradle](android/app/build.gradle), the debug variant filters x86_64 and release filters arm64-v8a. Supply a matching ABI library before a device run/build; CI populates these from the native ZIPs it builds. The following debug command requires a compatible x86_64 Android environment.
 
 ```sh
 flutter run
@@ -62,7 +51,9 @@ Use a disposable development device and a non-production configuration. Do not p
 
 `CMakeLists.txt` builds `libopenppp2.so` from the shared C/C++ runtime and writes it under `bin/android/<ABI>/`. `build.sh` selects `x86`, `x64`, `arm`, `arm64`, or `all`; it requires an Android NDK plus matching prebuilt Boost and OpenSSL libraries. By default, `build.sh` sets `PPP_ENABLE_XTCP=ON` and runs `../tools/prepare_xtcp.sh` before configuring CMake (pass `PPP_ENABLE_XTCP=OFF` for a compatibility override), whereas invoking `android/CMakeLists.txt` directly defaults `ENABLE_XTCP` to `OFF` unless `-DENABLE_XTCP=ON` is passed with `third-party/xtcp` already prepared. `android/CMakeLists.txt` also supports the optional `ENABLE_COROCC` backend option (default `OFF`).
 
-A path-independent template for an arm64 build is:
+The Android CI native ZIPs currently use direct CMake with its default XTCP-off setting, not this helper; compare feature switches before treating local and CI builds as equivalent.
+
+A path-independent template for an arm64 release-library build (from the repository root) is:
 
 ```sh
 cd android
@@ -70,16 +61,16 @@ NDK_ROOT=/path/to/android-ndk \
 OTHER_ARGS="-DTHIRD_PARTY_LIBRARY_DIR=/path/to/android-third-party" \
 ./build.sh arm64
 
+mkdir -p android/app/src/main/jniLibs/arm64-v8a
 cp ../bin/android/arm64-v8a/libopenppp2.so \
   android/app/src/main/jniLibs/arm64-v8a/libopenppp2.so
 ```
 
-The helper removes its temporary `build/` directory. Check the active Gradle scripts and package each required ABI deliberately before using the result. The local bootstrap/WSL helper scripts contain overwrite behavior or machine-specific paths, so they are not general onboarding commands.
+For the x86_64 debug variant, replace the helper argument by `x64` and all arm64-v8a directory components above by `x86_64`. The helper removes its temporary `build/` directory. Check the active Gradle scripts and package each required ABI deliberately before using the result. The local bootstrap/WSL helper scripts contain overwrite behavior or machine-specific paths, so they are not general onboarding commands.
 
 ## Documentation boundary
 
 - [Technical guide](debug.md) documents the current Flutter/Kotlin/JNI implementation and troubleshooting signals.
 - [Rule assets](android/app/src/main/assets/rules/README.md) documents the bundled GeoIP/GeoSite fallback files.
-- [Work status](WORK_STATUS.md) is a status-bound maintenance note, not a record of current build or device-test success.
 
 Configuration field semantics, protocol behavior, and cross-platform runtime guarantees belong to the canonical project documentation, not to this platform wrapper.

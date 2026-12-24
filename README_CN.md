@@ -12,7 +12,7 @@
 [English](README.md) | 简体中文
 
 OPENPPP2 是一个 C++ 网络运行时。根目录 CMake 项目构建原生 `ppp` 可执行文件和静态
-`openppp2_lib` 库。本页是仓库入口；配置、运维和实现细节请从下方当前有效的任务页面进入。
+`openppp2_lib` 库。本页是仓库入口；配置、运维和实现细节请从下方当前有效的任务页面进入。若来自不含源码树的解压包，相对源码链接需改用 [GitHub 文档索引](https://github.com/Miaocchi/openppp2/blob/main/docs/README_CN.md)或[在线手册](https://miaocchi.github.io/openppp2/zh/)；[English handbook](https://miaocchi.github.io/openppp2/)。
 
 ## 一条首次使用路径
 
@@ -38,14 +38,13 @@ OPENPPP2 是一个 C++ 网络运行时。根目录 CMake 项目构建原生 `ppp
 - **核心 `ppp` 运行时：**`main.cpp`、`ppp/`、`common/`，以及根 CMake 按 Windows、
   Linux 或 Darwin 选择的平台源码。根项目仅在配置 `-DENABLE_TESTS=ON` 时纳入 `tests/`；
   支持的测试流程见[开发文档](docs/development/README_CN.md)。
-- **Guardian：**`go/` 和 `go/guardian/` 是带有各自清单和文档的 Go 模块，属于配套表面，
-  不是根 CMake 目标。
+- **Go 配套：**`go/` 为管理后端，`go/guardian/` 为本机守护并含独立 TUI 模块；见 [Go 产品索引](go/debug_CN.md)，不是根 CMake 目标。
 - **Android：**`android/` 包含仓库内的 Flutter 应用与 Android/NDK 构建文件。
 - **iOS：**`ios/` 包含 CMake 原生构建项目（`ios/CMakeLists.txt`，构建
   `openppp2_ios` / `OpenPPP2.xcframework`）与 Xcode 宿主应用及 Network
   Extension 项目（`ios/App/OpenPPP2.xcodeproj`），而 `ios/App/Package.swift`
   仅用于托管逻辑测试（`OpenPPP2LogicTests`）。
-- **桌面端：**`desktop/client/` 使用独立的 Svelte/Vite 和 Tauri 清单。
+- **桌面端：**`desktop/` 包含共享 Rust 核心、Slint 原生 GUI 和 Svelte/Vite/Tauri 备用端；见[桌面发行入口](docs/operations/releases/v2.1.10.4.md)。
 
 这些配套表面拥有独立的构建和就绪边界。在将 Guardian、Android、iOS 或桌面端作为生产部署
 路径前，请先阅读其本地文档和清单；构建核心 `ppp` 不会构建它们。
@@ -56,31 +55,12 @@ OPENPPP2 是一个 C++ 网络运行时。根目录 CMake 项目构建原生 `ppp
   `client.multipath` / `server.multipath` 配置。
 - **VMUX TCP 意图路由（默认关闭）：**在协商为 `flow_v2` 的多路径会话上按流分类并
   选择路径的可选 `mux.intent` 功能。
-- **固定版本 XTCP 用户态 TCP（`ENABLE_XTCP`）：**默认编入受支持的 Linux、
-  Android 与 Windows x64 构建（通过 `tools/prepare_xtcp.sh` 准备）；运行时通过
-  `--tcp-stack=xtcp` 显式启用。
-- **Linux 构建档位：**`openppp2-linux-amd64.zip` 为通用兼容构建（启用
-  `ENABLE_XTCP`，关闭 `io_uring`、SYSNAT 与 SIMD）；而 `-modern` 及 SIMD 档位需要
-  Linux 5.10+、BPF/TC 权限以及 x86-64 AES-NI/AVX2 指令支持。
+- **固定版本 XTCP 用户态 TCP（`ENABLE_XTCP`）：**根 CMake 在支持的目标默认编入，其他平台构建入口可不同。核对具体构建开关；运行时仍以 `--tcp-stack=xtcp` 显式选择，参见[CLI 参考](docs/reference/CLI_REFERENCE_CN.md)。
+- **Linux 构建档位：**只有明确满足所选特性组合要求时才选专用包，否则选通用兼容包；`-modern` 和其他独立组合见[平台档位](docs/guides/PLATFORMS_CN.md#2-linux)。
 
 ## `ppp` 启动链
 
-在引导完整运行时之前，`main.cpp` 会先检查并短路处理 `NetworkRecoveryJournal`
-恢复命令以及通过 `ApplicationPolicyCommand::Dispatch` 分发的离线策略 CLI 命令。
-常规运行路径（不含帮助或一次性辅助路径）如下：
-
-```text
-main.cpp
-  -> ppp::facade::RunApplication()
-  -> PppApplication::GetInstance().Run()
-  -> PreparedArgumentEnvironment()
-  -> Executors::Run()
-  -> RunPreparedApplication()
-  -> PppApplication::Main()
-```
-
-参数准备阶段会加载配置、解析应用模式并准备网络接口上下文。随后常规路径进入 `Main()`，执行
-宿主预检并启动选定的客户端、服务端或代理运行时。实现级顺序和关闭行为请参阅[启动与生命周期](docs/architecture/STARTUP_AND_LIFECYCLE_CN.md)。
+引导前 `main.cpp` 先分发网络恢复命令与离线策略 CLI。常规运行时加载配置、解析角色、进入 executor 并启动选定流程；实现序列及关闭见[启动与生命周期](docs/architecture/STARTUP_AND_LIFECYCLE_CN.md)，调用方见[源码阅读指南](docs/development/SOURCE_READING_GUIDE_CN.md)。
 
 ## 当前文档与历史文档
 

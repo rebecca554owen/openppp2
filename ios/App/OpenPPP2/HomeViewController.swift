@@ -627,19 +627,6 @@ final class HomeViewController: UIViewController {
         present(alert, animated: true)
     }
 
-    private func connectingText(for state: Int, debugPanelEnabled: Bool) -> String {
-        guard debugPanelEnabled else { return L10n.tr("home.connecting") }
-
-        switch state {
-        case 0: return L10n.tr("home.connected")
-        case 2: return L10n.tr("home.state.initializingClient")
-        case 3: return L10n.tr("home.state.initializingExchanger")
-        case 4: return L10n.tr("home.reconnecting")
-        case 5: return L10n.tr("home.state.handshaking")
-        case 6: return L10n.tr("home.state.startingEngine")
-        default: return L10n.tr("home.connecting")
-        }
-    }
 
     private func formatBytes(_ bytes: Int) -> String {
         let value = Double(max(0, bytes))
@@ -1023,9 +1010,7 @@ private final class HomeProfileListView: UIView {
         tableView.register(ProfileCell.self, forCellReuseIdentifier: ProfileCell.reuseIdentifier)
         tableView.register(ProfileSectionHeaderView.self, forHeaderFooterViewReuseIdentifier: ProfileSectionHeaderView.reuseIdentifier)
         tableView.translatesAutoresizingMaskIntoConstraints = false
-        if #available(iOS 15.0, *) {
-            tableView.sectionHeaderTopPadding = 0
-        }
+        tableView.sectionHeaderTopPadding = 0
 
         let stack = UIStackView(arrangedSubviews: [header, tableView])
         stack.axis = .vertical

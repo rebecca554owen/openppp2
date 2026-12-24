@@ -58,7 +58,8 @@ getters only when a best-effort cross-thread observation is sufficient.
 ## Callbacks and registration
 
 `SetLastErrorCode` invokes registered callbacks synchronously on the setter's
-thread, in registration-list order. Each callback exception is swallowed.
+thread, in registration-list order, with the numeric error value. Each callback
+exception is swallowed. The list is not copied or mutex-protected.
 A thread-local recursion guard prevents a callback-triggered nested
 `SetLastErrorCode` from dispatching callbacks again; that nested call still
 updates the local and global error state.

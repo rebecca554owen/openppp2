@@ -549,3 +549,22 @@ BOOST_AUTO_TEST_CASE(first_push_failure_marks_malformed_mtu_shape_unparsed) {
     BOOST_TEST(shape.max_guard_bytes == 1500U);
     BOOST_TEST(shape.excess_bytes == 12U);
 }
+
+BOOST_AUTO_TEST_CASE(replacement_run_needs_the_remaining_hold_after_previous_timer) {
+    Sink sink;
+    TunGsoCoalescer c([&sink](const uint8_t* p, size_t n) { return sink(p, n); }, {}, {}, true, true, 100000);
+    const auto a = packet();
+    const auto replacement = packet({.dport = 3});
+    BOOST_REQUIRE(c.Push(a.data(), a.size(), 1000));
+    BOOST_REQUIRE(c.Push(replacement.data(), replacement.size(), 51000));
+    BOOST_REQUIRE_EQUAL(sink.writes.size(), 1U);
+    BOOST_REQUIRE(c.FlushExpired(101000)); // previous run's deadline
+    BOOST_TEST(c.has_pending());
+    BOOST_TEST(c.remaining_hold_ns(101000) == 50000U);
+    BOOST_REQUIRE(c.FlushExpired(151000)); // rearmed for the replacement
+    BOOST_TEST(!c.has_pending());
+    BOOST_REQUIRE_EQUAL(sink.writes.size(), 2U);
+    BOOST_TEST(c.remaining_hold_ns(151000) == 0U);
+    BOOST_TEST(std::memcmp(sink.writes[1].data() + TunGsoCoalescer::kVirtioHeaderBytes,
+        replacement.data(), replacement.size()) == 0);
+}

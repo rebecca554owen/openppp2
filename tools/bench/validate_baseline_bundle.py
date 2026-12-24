@@ -78,6 +78,9 @@ def validate_raw_micro(micro, summary):
             for row in rows
         ):
             raise ValueError(f"{target}.json contains no iteration results")
+        if any(isinstance(row, dict) and row.get("error_occurred") is True
+               for row in rows):
+            raise ValueError(f"{target}.json contains a failed benchmark result")
         calculated, _ = summarize_micro_file(path)
         if summary.get(target, {}).get("benchmarks") != calculated:
             raise ValueError(f"{target} summary does not match raw benchmark results")

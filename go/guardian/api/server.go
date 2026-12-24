@@ -32,7 +32,6 @@ type Server struct {
 	profileMgr  *profile.Manager
 	binaryMgr   *binary.Manager
 	httpServer  *http.Server
-	wsHub       *WSHub
 	authMu      sync.RWMutex // guards jwtSecret and authCfg.AuthEnabled/JWTSecret
 	authCfg     GuardianServerConfig
 	jwtSecret   string
@@ -68,7 +67,6 @@ func NewServer(listenAddr string, instanceMgr *instance.Manager, profileMgr *pro
 		logger:      slog.Default(),
 		webuiFS:     webuiFS,
 	}
-	s.wsHub = NewWSHub(instanceMgr, slog.Default())
 	s.httpServer = &http.Server{
 		Addr:              listenAddr,
 		ReadHeaderTimeout: 10 * time.Second,

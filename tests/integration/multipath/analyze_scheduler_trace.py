@@ -408,9 +408,7 @@ class Series:
             self.minimum = value
         if self.maximum is None or value > self.maximum:
             self.maximum = value
-        if self.stride == 1:
-            self.samples.append(value)
-        elif self.count % self.stride == 0:
+        if (self.count - 1) % self.stride == 0:
             self.samples.append(value)
         else:
             return

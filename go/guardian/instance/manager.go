@@ -586,51 +586,6 @@ func (m *Manager) waitForExit(inst *instance, cmd *exec.Cmd) {
 	}
 }
 
-func (m *Manager) captureLogs(inst *instance, stream string, reader io.Reader) {
-	scanner := bufio.NewScanner(reader)
-	buf := make([]byte, 0, 64*1024)
-	scanner.Buffer(buf, 1024*1024)
-	for scanner.Scan() {
-		entry := LogEntry{At: time.Now(), Stream: stream, Text: scanner.Text()}
-		inst.logMu.Lock()
-		inst.logs.add(entry)
-		for ch := range inst.logSubscribers {
-			select {
-			case ch <- entry:
-			default:
-			}
-		}
-		inst.logMu.Unlock()
-	}
-	if err := scanner.Err(); err != nil {
-		log.Printf("instance %s %s log read error: %v", inst.cfg.Name, stream, err)
-	}
-}
-
-func (m *Manager) capturePipeLog(inst *instance, stream string, reader io.ReadCloser) {
-	defer reader.Close()
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 128*1024), 2*1024*1024)
-	for scanner.Scan() {
-		text := scanner.Text()
-		if text == "" {
-			continue
-		}
-		entry := LogEntry{At: time.Now(), Stream: stream, Text: text}
-		inst.logMu.Lock()
-		inst.logs.add(entry)
-		for ch := range inst.logSubscribers {
-			select {
-			case ch <- entry:
-			default:
-			}
-		}
-		inst.logMu.Unlock()
-	}
-	if err := scanner.Err(); err != nil && !errors.Is(err, io.EOF) {
-		log.Printf("instance %s %s read error: %v", inst.cfg.Name, stream, err)
-	}
-}
 
 func (m *Manager) capturePty(inst *instance, reader io.ReadCloser) {
 	defer func() {

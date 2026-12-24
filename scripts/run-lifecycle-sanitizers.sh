@@ -9,7 +9,7 @@ DISABLE_ASLR=${OPENPPP2_ASAN_DISABLE_ASLR:-0}
 cmake -S "$ROOT/tests/cpp" -B "$BUILD_DIR" -G Ninja \
     -DCMAKE_CXX_COMPILER="${CXX:-clang++}" \
     -DENABLE_SANITIZERS=ON
-cmake --build "$BUILD_DIR" --target \
+set -- \
     runtime_lifecycle_test \
     runtime_stop_pipeline_test \
     client_lifecycle_stress_test \
@@ -21,19 +21,9 @@ cmake --build "$BUILD_DIR" --target \
     route_platform_adapters_test \
     linux_route_platform_contract_test \
     dns_controller_test
+cmake --build "$BUILD_DIR" --target "$@"
 
-for test_binary in \
-    runtime_lifecycle_test \
-    runtime_stop_pipeline_test \
-    client_lifecycle_stress_test \
-    network_recovery_journal_test \
-    network_ownership_test \
-    route_coordinator_test \
-    route_snapshot_contract_test \
-    windows_route_snapshot_test \
-    route_platform_adapters_test \
-    linux_route_platform_contract_test \
-    dns_controller_test
+for test_binary in "$@"
 do
     echo "Running sanitizer target: $test_binary"
     if [ "$DISABLE_ASLR" = "1" ]; then

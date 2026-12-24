@@ -19,7 +19,6 @@ export component AppWindow inherits Window {
     in-out property <string> kernel-version;
     private property <[string]> sections: root.english ? ["Monitor","Nodes","Routing","Traffic","Logs","Settings"] : ["连接监控","节点配置","路由分流","流量统计","核心日志","设置"];
     in property <bool> connected;
-    in property <bool> zoomed;
     icon: @image-url("../../client/src-tauri/icons/icon.png");
     background: Theme.light ? #e9f1fb : @linear-gradient(119deg, #323342 0%, #19202b 32%, #15171e 67%, #222b30 100%);
     default-font-family: "Microsoft YaHei UI";
@@ -163,8 +162,8 @@ export component AppWindow inherits Window {
             bar := Titlebar {
                 heading: root.sections[root.page];
                 subtitle: root.english ? ["Connections and processes","Nodes and subscriptions","Rules and DNS","Session overview","Kernel events","Client preferences"][root.page] : ["搜索连接、节点、进程规则","订阅来源与手动节点","分流规则与 DNS","会话与多路径","内核事件与诊断","客户端偏好与网络"][root.page];
-                logo: root.icon; status: root.status; primary: root.primary; english: root.english;
-                maximized: root.zoomed; connected: root.connected; query <=> root.query;
+                primary: root.primary; english: root.english;
+                connected: root.connected; query <=> root.query;
                 paused <=> root.paused; interval <=> root.interval;
                 command(key) => {root.command(key);}
             }

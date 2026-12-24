@@ -1,5 +1,7 @@
 # OpenPPP2 Windows desktop client
 
+For the default Windows x64 GUI, see the [Slint portable client guide](README-SLINT-RC.md). This page covers the source-run Tauri fallback.
+
 Experimental Windows client built with Svelte, Tauri 2 and Rust. Supply a compatible external `ppp.exe`; bundling is disabled. This project does not install a service or manage servers.
 
 > **Audience:** Windows desktop developers and evaluators working with a compatible local `ppp.exe`.

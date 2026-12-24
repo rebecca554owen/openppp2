@@ -49,7 +49,7 @@
 
 ## 接收反压
 
-重排上限（`mux.flow.reorder.bytes`、`mux.flow.session_reorder.bytes`）是软上限，默认值不小于对应的发送窗口（单流 8 MiB、会话 32 MiB）：乱序到达的帧会被选择性 ACK，缺口存在期间发送端仍会继续发送，接收预算小于发送窗口就会重置流。缓存一个乱序帧会超过上限时，
+重排上限（`mux.flow.reorder.bytes`、`mux.flow.session_reorder.bytes`）是软上限；省略字段时的默认值不小于对应发送窗口的省略默认值，见 [MUX 配置字段](configuration/mux_CN.md#flowsession_reorderbytes)。显式配置可以覆盖这些值。乱序到达的帧会被选择性 ACK，缺口存在期间发送端仍会继续发送，接收预算小于发送窗口就会重置流。缓存一个乱序帧会超过上限时，
 接收端照样缓存，但暂停读取送来该帧的链路，由这条链路自身的 TCP 流控去限制发送端，直到落后的帧到达。
 缓冲回落到上限的一半时恢复读取。接收端不会把所有存活链路都暂停；单次暂停最长 `PPP_MUX_RX_PAUSE_MAX_MS`（200 ms），
 到时链路会重新读取，因为缺的那一帧可能排在任意一条链路上，包括被暂停的那条。
@@ -82,7 +82,7 @@ DRR 出队顺序与投递顺序不同，入队时编号会让单条链路上也�
 MUX 握手 `ordering_caps` 字节新增 bit1（`RELIABILITY`）与 bit2（`FEC`）：客户端按
 `mux.reliability.enabled`（默认 true）/ `mux.fec.enabled`（默认 false）宣告，服务端取交集并权威回显。
 可靠性在 compat 与 flow_v2 下均可运行：接收侧按序号空间（compat 全局 / flow_v2 per-flow DSN）累积报告已收区间，
-发送侧把未确认帧保留在重传缓冲中，其上限（默认 32 MiB）作为发送窗口使用（见下节）。承载链路是可靠字节流，所以默认只在链路断开时补发：
+发送侧把未确认帧保留在重传缓冲中，其上限作为发送窗口使用（见下节）。承载链路是可靠字节流，所以默认只在链路断开时补发：
 最后写到该链路上的所有未确认帧，以**原序号**在剩余链路上重新注入（`mux.rtx.reinject`）。
 一条链路只退出一次：退出时即标记为 retiring，其上仍在途的写完成后不会再把它挂回发送列表；同一链路的第二次退出上报（先写失败、再转发循环结束）直接忽略。
 dup-ACK 距离 ≥3 的快速重传（`mux.reliability.rtx.fast`）与 PTO 200ms–3s（`mux.reliability.rtx.pto`）需显式开启：
@@ -93,8 +93,8 @@ dup-ACK 距离 ≥3 的快速重传（`mux.reliability.rtx.fast`）与 PTO 200ms
 ## 发送反压（重传窗口）
 
 在途未确认字节约等于 BDP 加上各链路的内核发送缓冲，高吞吐、高 RTT 的链路在途字节超过重传上限是正常现象。
-因此重传上限是帧离开 DRR 队列前检查的发送窗口，而不是终止条件：会话窗口为 `mux.reliability.rtx.bytes`（32 MiB），
-flow_v2 下每条流另有 `mux.reliability.rtx.flow_bytes`（8 MiB）。吞吐上限约为 窗口 / RTT
+因此重传上限是帧离开 DRR 队列前检查的发送窗口，而不是终止条件：会话窗口为 `mux.reliability.rtx.bytes`，
+flow_v2 下每条流另有 `mux.reliability.rtx.flow_bytes`；省略字段时的值见[配置参考](configuration/mux_CN.md#reliabilityrtxbytes)。吞吐上限约为 窗口 / RTT
 （此前 8 MiB / 2 MiB 时实测单流约 165 Mbps、8 流约 516 Mbps）。再发一帧会越过任一窗口时，该帧留在队列中，
 所在流从 DRR 轮转中停放，其他流照常发送（`mux.tx.rtx_window.hold` / `hold_flow`）。被停放的流同时把
 socket 读泵重新挂到发送完成上，因此会等待而不是撑爆单流发送队列。释放字节的 ACK 会恢复停放的流并重新驱动调度
@@ -121,7 +121,7 @@ socket 读泵重新挂到发送完成上，因此会等待而不是撑爆单流�
 
 ## 修改默认值所需的发布证据
 
-`benchmarks/vmux/` 中的 harness 和 parser 定义了发布门槛。合格结果至少需要：
+`benchmarks/vmux/` 中的 harness 和 parser 定义了修改默认值的发布门槛。其单流相对性能比较，与 [#156 三路径逐秒绝对线速验收](../../tests/integration/multipath/README.md#strict-three-path-performance) 是不同门槛，不互相替代。合格结果至少需要：
 
 - 物理 Linux x86-64（非 WSL）和物理 Android 或 iOS client 的证据；
 - endpoint manifest 证明、原始结果 JSON、匹配的环境指纹和时长，以及与 runner 一致的 Linux client commit；

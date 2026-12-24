@@ -1,4 +1,5 @@
 #!/bin/bash
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 1
 check_dir() {
     local label="$1"
     local path="$2"
@@ -41,8 +42,8 @@ check_dir "android" "/mnt/e/Dev/android"
 
 echo
 echo "========== Existing .so =========="
-check_file "bin/android" "/mnt/e/Desktop/openppp2-next/openppp2/bin/android/arm64-v8a/libopenppp2.so"
-check_file "jniLibs" "/mnt/e/Desktop/openppp2-next/openppp2/android/android/app/src/main/jniLibs/arm64-v8a/libopenppp2.so"
+check_file "bin/android" "${PROJECT_ROOT}/bin/android/arm64-v8a/libopenppp2.so"
+check_file "jniLibs" "${PROJECT_ROOT}/android/android/app/src/main/jniLibs/arm64-v8a/libopenppp2.so"
 
 echo
 echo "========== /tmp/ndk =========="

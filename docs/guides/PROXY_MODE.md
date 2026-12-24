@@ -43,7 +43,7 @@ Point the browser or application proxy at `127.0.0.1:1080` (SOCKS5) or `127.0.0.
 | Command line | `--mode=proxy` |
 | Configuration | `"client": { "proxy-only": true }`, then start with `--mode=client` |
 
-Both behave the same.
+Both select proxy-only client runtime behavior; the process role is unchanged by the configuration flag. Only the actual `--mode=proxy` role omits the normal administrator/root startup gate. `--mode=client` retains that gate and the Windows client preflight.
 
 ## 4. Listen addresses and ports
 

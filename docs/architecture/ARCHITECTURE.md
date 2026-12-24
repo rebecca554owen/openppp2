@@ -10,7 +10,7 @@
 
 ## Runtime at a glance
 
-The root CMake target builds the native `ppp` executable and links the in-tree `openppp2_lib` static library. The executable is deliberately thin:
+The root CMake target builds the native `ppp` executable and links the in-tree `openppp2_lib` static library. The normal runtime entry is deliberately thin; before it, `main.cpp` dispatches standalone network recovery and the offline policy CLI:
 
 ```text
 main.cpp
@@ -32,7 +32,7 @@ main.cpp
 | Shared low-level code | `common/` | Embedded and shared support code used by the native target |
 | Platform adapters | `windows/`, `linux/`, `darwin/` | Platform-specific device, route, and host integration selected at build time |
 | Android and iOS integration | `android/`, `ios/` | Platform hosts that embed or bridge the native runtime |
-| Desktop client | `desktop/client/` | Separate desktop UI that launches the native process and consumes its stats output |
+| Desktop client | `desktop/core/`, `desktop/native/`, `desktop/client/` | Shared Rust service, Slint GUI and Tauri fallback launch the native process and consume its stats output |
 | Go services | `go/` | Optional management-related services; not required for an unmanaged native tunnel |
 
 These are all parts of this tree, but they are not interchangeable owners of the C++ tunnel runtime. The canonical session owners remain the native `VEthernet*` and `VirtualEthernet*` classes.

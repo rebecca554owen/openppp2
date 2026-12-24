@@ -1,6 +1,6 @@
 # P4：完整数据包更新实施约束
 
-> Status: Implemented; offline acceptance complete, Linux live acceptance partial; v2.1.7 pending
+> Status: Implemented; offline acceptance complete, Linux live acceptance partial; v2.1.7 pending (2026-10-07 phase record, not current release or acceptance status)
 > Type: Design
 > Last verified: 2026-10-07
 > Parent index: [设计文档](README.md)

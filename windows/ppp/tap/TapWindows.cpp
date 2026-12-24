@@ -30,34 +30,6 @@ namespace ppp
 
         }
 
-        /* Refer: https://github.com/liulilittle/SkylakeNAT/blob/master/SkylakeNAT/tap.cpp */
-        static uint32_t dhcp_masq_addr(const uint32_t local, const uint32_t netmask, const int offset) noexcept
-        {
-            int dsa; /* DHCP server addr */
-
-            if (offset < 0)
-            {
-                dsa = (local | (~netmask)) + offset;
-            }
-            else
-            {
-                dsa = (local & netmask) + offset;
-            }
-
-            if (dsa == local)
-            {
-                fprintf(stdout, "There is a clash between the --ifconfig local address and the internal DHCP server address"
-                    "-- both are set to %s -- please use the --ip-win32 dynamic option to choose a different free address from the"
-                    " --ifconfig subnet for the internal DHCP server\n", ppp::net::Ipep::ToAddress(dsa).to_string().data());
-            }
-
-            if ((local & netmask) != (dsa & netmask))
-            {
-                fprintf(stdout, "--ip-win32 dynamic [offset] : offset is outside of --ifconfig subnet\n");
-            }
-
-            return htonl(dsa);
-        }
 
         bool TapWindows::DnsFlushResolverCache() noexcept
         {

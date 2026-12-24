@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import re
 import sys
-from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,29 +17,6 @@ GRANDFATHERED_INC_FILES = {
     "ppp/app/client/VEthernetNetworkSwitcherProtectedMethods.inc",
     "ppp/app/client/VEthernetNetworkSwitcherPublicMethods.inc",
     "ppp/app/client/VEthernetNetworkSwitcherPublicTypes.inc",
-}
-
-MIGRATION_BASELINE = {
-    (
-        "route/DNS public API exposes concrete host",
-        "ppp/app/client/route/RouteHost.h",
-    ): 2,
-    (
-        "route/DNS public API exposes concrete host",
-        "ppp/app/client/dns/DnsHost.h",
-    ): 8,
-    (
-        "route/DNS public API exposes concrete host",
-        "ppp/app/client/dns/DnsInterceptor.h",
-    ): 2,
-    (
-        "route/DNS public API exposes concrete host",
-        "ppp/app/client/dns/DnsUdpRelay.h",
-    ): 4,
-    (
-        "mutable container pointer in public API",
-        "ppp/app/client/route/RouteHost.h",
-    ): 2,
 }
 
 CONCRETE_HOST_PATTERN = re.compile(
@@ -429,15 +405,8 @@ def _collect_candidates(root: Path) -> list[Candidate]:
 
 
 def check_repository(root: Path) -> list[str]:
-    grouped: dict[tuple[str, str], list[Candidate]] = defaultdict(list)
-    for candidate in _collect_candidates(root):
-        grouped[(candidate.rule, candidate.path)].append(candidate)
-
-    violations: list[str] = []
-    for key, candidates in sorted(grouped.items()):
-        allowed = MIGRATION_BASELINE.get(key, 0)
-        violations.extend(candidate.render() for candidate in candidates[allowed:])
-    return violations
+    candidates = sorted(_collect_candidates(root), key=lambda c: (c.rule, c.path))
+    return [candidate.render() for candidate in candidates]
 
 
 def main(argv: list[str]) -> int:

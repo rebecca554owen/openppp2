@@ -1,11 +1,11 @@
-# OpenPPP2 v2.1.10.2 / v2.1.10.3
+# OpenPPP2 发行说明
 
-> Status: Release preparation
+> Status: Release history
 > Type: Release notes
 > Last verified: 2026-12-06
 > Parent index: [运维](README_CN.md) · English: [Release notes](RELEASE_NOTES.md)
 
-以下内容说明当前 `v2.1.10.2` 基线（源码 `CMakeLists.txt` 与 `ppp/stdafx.h` 当前仍报告 `2.1.10.2`）、`v2.1.10.3` 标签（`cc1252eb`）以及随后合入 `main` 的更新。精确的已发布标签、必需 CI、打包制品、校验和及发布状态，以 GitHub release 工作流（`.github/workflows/release.yml`）和 GitHub Releases 的结果为准；不要把尚未打 tag 的 `main` 提交推断为已发布制品。
+Windows x64 下载和回滚方式见[已审阅的 v2.1.10.4 说明](releases/v2.1.10.4.md)。以下保留早先 `v2.1.10.2` 基线、`v2.1.10.3` 标签（`cc1252eb`）及本文所述后续更新的历史记录。精确的已发布标签、必需 CI、打包制品、校验和及发布状态，以 GitHub release 工作流（`.github/workflows/release.yml`）和 GitHub Releases 的结果为准；不要把尚未打 tag 的 `main` 提交推断为已发布制品。
 
 ## 小版本修复
 
@@ -49,7 +49,7 @@
 
 - Linux 打包按兼容、现代、TC、io_uring 和 SIMD 等能力拆分构建 profile。
 - 刷新 Android 构建与生命周期代码；Android 包版本为 `2.1.10+10`。Android
-  仍是实验性平台表面，仓库内置原生库不构成通用设备发布保证。
+  仍是实验性平台表面，打包的原生库不构成通用设备发布保证；原生库输入见 [Android 构建概览](../../android/README_CN.md)。
 - 整理 Guardian 生命周期处理以及英中文档和导航集合。
 - Tauri/Svelte 桌面端扩展连接、分流、运行时快照和多路径工作流覆盖，但仍
   没有受支持的安装程序或发布包。

@@ -2,7 +2,7 @@
 
 `mux` controls logical-flow scheduling and buffering inside one tunnel session. It does not configure multipath entries; see client [`client.multipath`](client.md#multipath) and server [`server.multipath`](server.md#multipath) for that. For a single path, set the MUX connection count with the client flag [`--tun-mux`](../CLI_REFERENCE.md); it defaults to `0` (off), and multipath sessions use the configured path slots and `client.multipath.max_connections` instead.
 
-These JSON snippets show the structure, not a complete configuration. Example values are not defaults.
+These JSON snippets show the structure, not a complete configuration. Example values are not defaults; the two explicit 32 MiB session limits below are example overrides, not their 64 MiB omitted-value defaults (see the fields).
 
 ## Structure
 
@@ -107,7 +107,7 @@ Gap wait timeout (per connection under flow_v2, session-wide under compat), coun
 
 ### `flow.session_reorder.bytes`
 
-**Type:** int · **If omitted:** `33554432`
+**Type:** int · **If omitted:** `67108864`
 
 Session-wide reorder buffer soft cap: above it the delivering carrier is paused; only twice the cap resets a connection (flow_v2) or rebuilds the session (compat).
 
@@ -149,7 +149,7 @@ Negotiate reliable delivery (retransmission).
 
 ### `reliability.rtx.bytes`
 
-**Type:** int · **If omitted:** `33554432`
+**Type:** int · **If omitted:** `67108864`
 
 Session retransmit send window (unacked bytes); frames wait in the queue when full, only twice this fails the session. Throughput is bounded by window / RTT.
 

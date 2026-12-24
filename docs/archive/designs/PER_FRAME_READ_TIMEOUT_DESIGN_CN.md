@@ -117,7 +117,8 @@ struct {
 } frame_read;
 ```
 
-默认值：`0`（禁用），直到验证通过。运维人员可通过 `appsettings.json` 启用：
+提议默认值：`0`，待验证。下列是历史设计示例，不是当前源码已支持的配置字段；
+可用字段见[传输参考](../../reference/configuration/transport_CN.md)。
 
 ```json
 {

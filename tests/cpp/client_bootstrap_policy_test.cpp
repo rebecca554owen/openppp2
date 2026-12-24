@@ -97,6 +97,7 @@ BOOST_AUTO_TEST_CASE(canonical_routing_not_configured_when_routing_object_absent
 // proxy_only_runtime used by ApplicationClientBootstrap, ApplicationConfig,
 // and all platform bridge entry points.  All four input combinations are
 // tested here so that any future inline re-implementation diverges visibly.
+// C5 / F3: CLI-only or JSON-only selects proxy-only; neither set leaves it off.
 BOOST_AUTO_TEST_CASE(normalize_proxy_only_runtime_all_combinations) {
     BOOST_TEST(!NormalizeClientProxyOnlyRuntime(false, false));
     BOOST_TEST( NormalizeClientProxyOnlyRuntime(true,  false));
@@ -172,17 +173,4 @@ BOOST_AUTO_TEST_CASE(dns_rules_loaded_from_canonical_when_configured) {
         ++dns_load_count;
     }
     BOOST_TEST(dns_load_count == 2);
-}
-
-// C5 / F3: --mode=proxy (proxy_mode=true) overrides client.proxy-only=false.
-BOOST_AUTO_TEST_CASE(proxy_mode_cli_flag_overrides_json_proxy_only_false) {
-    BOOST_TEST(NormalizeClientProxyOnlyRuntime(true, false));
-}
-
-BOOST_AUTO_TEST_CASE(proxy_mode_cli_false_and_json_proxy_only_true_yields_proxy_only) {
-    BOOST_TEST(NormalizeClientProxyOnlyRuntime(false, true));
-}
-
-BOOST_AUTO_TEST_CASE(both_proxy_inputs_false_yields_tun_mode) {
-    BOOST_TEST(!NormalizeClientProxyOnlyRuntime(false, false));
 }

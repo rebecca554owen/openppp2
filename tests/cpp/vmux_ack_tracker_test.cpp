@@ -143,6 +143,8 @@ BOOST_AUTO_TEST_CASE(encode_decode_roundtrip_preserves_blocks) {
     BOOST_TEST(decoded[1].connection_id == 77u);
     BOOST_TEST(decoded[1].largest == 9u);
     BOOST_REQUIRE_EQUAL(decoded[1].ranges.size(), 2u);
+    BOOST_TEST(decoded[1].ranges[0].start == 2u);
+    BOOST_TEST(decoded[1].ranges[0].end == 4u);
     BOOST_TEST(decoded[1].ranges[1].start == 9u);
     BOOST_TEST(decoded[1].ranges[1].end == 9u);
 }

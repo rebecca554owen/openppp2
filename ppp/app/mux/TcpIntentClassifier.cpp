@@ -20,7 +20,6 @@ void TcpIntentClassifier::Reset() noexcept {
     result_ = TcpIntentResult{};
     has_first_tick_ = false;
     first_tick_ = 0;
-    last_tick_ = 0;
     bytes_ = 0;
     outbound_bytes_ = 0;
     inbound_bytes_ = 0;
@@ -154,7 +153,6 @@ TcpIntentResult TcpIntentClassifier::Observe(std::uint64_t now_ms, std::size_t b
         first_tick_ = now_ms;
         has_first_tick_ = true;
     }
-    last_tick_ = now_ms;
     bytes_ += static_cast<std::uint64_t>(bytes);
     chunk_bytes_ += static_cast<std::uint64_t>(chunk_bytes);
     events_++;

@@ -14,9 +14,9 @@
 
 `PppApplication` 拥有一个 `RuntimeLifecycle`，并发布不可变、带版本的 `RuntimeSnapshot` 值。C++ 桌面 TUI、Android UI 和 iOS UI 渲染这些快照并发送命令；它们不从 exchanger 枚举、VPN 服务回调、日志或乐观的 widget 状态变更推导生命周期状态。
 
-独立的进程管理型 `desktop/client` 当前从 telemetry/进程事件和退出状态推导本地状态。它尚未消费 `RuntimeSnapshot`，不能被当作本决策已覆盖所有桌面表面的证据。
+原进程管理型 `desktop/client` 从 telemetry/进程事件和退出状态推导本地状态，当时不是 typed `RuntimeSnapshot` 消费者。当前 Slint 与 Tauri 壳共享进程管理型 `desktop/core`；其 stats 与进程状态不能作为所有桌面表面均消费 typed `RuntimeSnapshot` 边界的证据。
 
-v1 阶段为 `idle`、`starting`、`preparing_host`、`connecting`、`handshaking`、`applying_policy`、`connected`、`reconnecting`、`stopping`、`failed`，以及仅供 UI 使用的回退值 `unknown`。
+v1 阶段为 `idle`、`starting`、`preparing_host`、`connecting`、`handshaking`、`applying_policy`、`connected`、`reconnecting`、`stopping`、`failed`，以及 `unknown`。后者是有效的 v1 phase，也是 UI 回退值，不等同任意未识别的 phase 字符串。
 
 ## 就绪规则
 

@@ -1,11 +1,7 @@
 import { Theme, Label, Action } from "../tokens.slint";
-import { LineEdit } from "std-widgets.slint";
 export component Titlebar inherits Rectangle {
-    in property <image> logo;
-    in property <string> status;
     in property <string> primary;
     in property <bool> english;
-    in property <bool> maximized;
     in property <bool> connected;
     in-out property <string> query;
     out property <bool> searching: search.has-focus;

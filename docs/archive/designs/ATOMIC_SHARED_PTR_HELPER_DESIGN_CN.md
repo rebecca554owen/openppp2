@@ -446,8 +446,7 @@ local_A->Dispose()              local_B->Dispose()
 
 ### 6.3 并发正确性
 
-- 当前项目无自动化测试（`AGENTS.md` 明确指出 "There are zero tests"）。
-- 并发正确性只能通过代码审查保证。
+- 2026-05-12 计划记录当时无自动化测试、依赖代码审查。当前树已有 [C++ 测试入口](../../../tests/cpp/CMakeLists.txt)；历史描述不作为当前验证结论或豁免。
 - 替换调用点后，必须逐一审查：
   - [ ] 所有对同一 `shared_ptr` 成员的读写是否统一使用 helper（不要混用 helper 和直接调用）。
   - [ ] "移出"模式是否保持了外部同步保护（strand/disposed_ one-shot）。
@@ -502,11 +501,11 @@ local_A->Dispose()              local_B->Dispose()
 
 | 文档 | 关联内容 |
 |------|----------|
-| `docs/openppp2-deep-code-audit-cn.md` §14.6 S-4 | 本文档的前身；S-4 提出的 `atomic_load_compat` 包装方案 |
-| `docs/openppp2-deep-code-audit-cn.md` §16 | `shared_ptr` 并发访问规范；本文档 §3.4 和 §4 补充了 Base/Derived 和 exchange 限制 |
-| `docs/FIREWALL_RCU_RULE_SNAPSHOT_DESIGN_CN.md` §3.3、§4 | RCU 快照使用同一 `atomic_load/store` 模式；§4.4 已引用 helper 方案 |
-| `docs/CONCURRENCY_MODEL_CN.md` | 并发模型概述；本文档补充了 `shared_ptr` atomic 访问的具体约束 |
-| `docs/p2-governance-decisions-cn.md` P2-12 | Firewall RCU 治理决策；本文档为其提供 `atomic_load/store` 使用规范 |
+| [归档审计](../audits/openppp2-deep-code-audit-cn.md) §14.6 S-4 | 本文档的前身；S-4 提出的 `atomic_load_compat` 包装方案 |
+| [归档审计](../audits/openppp2-deep-code-audit-cn.md) §16 | `shared_ptr` 并发访问规范；本文档 §3.4 和 §4 补充了 Base/Derived 和 exchange 限制 |
+| [归档设计](FIREWALL_RCU_RULE_SNAPSHOT_DESIGN_CN.md) §3.3、§4 | RCU 快照使用同一 `atomic_load/store` 模式；§4.4 已引用 helper 方案 |
+| [并发模型](../../architecture/CONCURRENCY_MODEL_CN.md) | 并发模型概述；本文档补充了 `shared_ptr` atomic 访问的具体约束 |
+| [归档决策](../audits/p2-governance-decisions-cn.md) P2-12 | Firewall RCU 治理决策；本文档为其提供 `atomic_load/store` 使用规范 |
 
 ---
 

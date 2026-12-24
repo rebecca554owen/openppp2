@@ -346,6 +346,10 @@ class VmuxBenchmarkContractTests(unittest.TestCase):
         slow_flow = json.loads(json.dumps(baseline))
         slow_flow[1]["metrics"]["throughput_mbps"] = 90
         cases.append(slow_flow)
+        zero_baseline = json.loads(json.dumps(baseline))
+        zero_baseline[0]["metrics"]["throughput_mbps"] = 0
+        zero_baseline[1]["metrics"]["throughput_mbps"] = 0
+        cases.append(zero_baseline)
         latent_flow = json.loads(json.dumps(baseline))
         latent_flow[1]["metrics"]["p99_latency_ms"] = 3.0
         cases.append(latent_flow)

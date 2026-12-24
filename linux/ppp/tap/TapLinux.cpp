@@ -2276,10 +2276,10 @@ namespace ppp {
         }
 
         void TapLinux::ArmGsoHoldTimerLocked() noexcept {
-            if (gso_timer_armed_ || !gso_merge_active_ || gso_ssmt_disabled_) return;
+            if (gso_timer_armed_ || !gso_merge_active_ || gso_ssmt_disabled_ || !gso_coalescer_.has_pending()) return;
             gso_timer_armed_ = true;
             const uint64_t generation = ++gso_timer_generation_;
-            gso_hold_timer_.expires_after(std::chrono::nanoseconds(gso_coalescer_.hold_ns()));
+            gso_hold_timer_.expires_after(std::chrono::nanoseconds(gso_coalescer_.remaining_hold_ns()));
             std::shared_ptr<ITap> self = shared_from_this();
             gso_hold_timer_.async_wait([self, this, generation](const boost::system::error_code& ec) noexcept {
                 std::lock_guard<std::mutex> lock(gso_mutex_);
@@ -2290,6 +2290,8 @@ namespace ppp {
                 if (!gso_coalescer_.FlushExpired()) {
                     gso_merge_active_ = false;
                     FailTunWrite(TunWriteFailureSource::GsoHoldTimerFlush);
+                } else {
+                    ArmGsoHoldTimerLocked();
                 }
             });
         }
@@ -2757,10 +2759,10 @@ namespace ppp {
         }
 
         void TapLinux::ArmLaneHoldTimerLocked(GsoOutputLane& lane) noexcept {
-            if (lane.timer_armed || !lane.merge_active) return;
+            if (lane.timer_armed || !lane.merge_active || !lane.coalescer.has_pending()) return;
             lane.timer_armed = true;
             const uint64_t generation = ++lane.timer_generation;
-            lane.hold_timer.expires_after(std::chrono::nanoseconds(lane.coalescer.hold_ns()));
+            lane.hold_timer.expires_after(std::chrono::nanoseconds(lane.coalescer.remaining_hold_ns()));
             GsoOutputLane* target = &lane;
             if (lane.bound_context) {
                 // Queue mode: weak capture so a stopped shard executor cannot
@@ -2776,6 +2778,8 @@ namespace ppp {
                     if (!target->coalescer.FlushExpired()) {
                         target->merge_active = false;
                         FailTunWrite(TunWriteFailureSource::GsoHoldTimerFlush);
+                    } else {
+                        ArmLaneHoldTimerLocked(*target);
                     }
                 });
                 return;
@@ -2789,6 +2793,8 @@ namespace ppp {
                 if (!target->coalescer.FlushExpired()) {
                     target->merge_active = false;
                     FailTunWrite(TunWriteFailureSource::GsoHoldTimerFlush);
+                } else {
+                    ArmLaneHoldTimerLocked(*target);
                 }
             });
         }
@@ -2869,12 +2875,11 @@ namespace ppp {
                 return ok;
             }
 
-            const bool was_pending = lane.coalescer.has_pending();
             const bool ok = owner != nullptr
                 ? lane.coalescer.PushOwned(static_cast<const uint8_t*>(packet),
                     static_cast<size_t>(packet_size), std::move(*owner))
                 : lane.coalescer.Push(static_cast<const uint8_t*>(packet), static_cast<size_t>(packet_size));
-            if (ok && !was_pending && lane.coalescer.has_pending()) ArmLaneHoldTimerLocked(lane);
+            if (ok) ArmLaneHoldTimerLocked(lane);
             if (!lane.coalescer.has_pending()) CancelLaneHoldTimerLocked(lane);
             if (!lane.coalescer.enabled()) lane.merge_active = false;
             if (!ok) FailTunWrite(TunWriteFailureSource::GsoCoalescerPush);
@@ -3023,7 +3028,6 @@ namespace ppp {
                 return ok;
             }
 
-            const bool was_pending = gso_coalescer_.has_pending();
             gso_push_observation_active_ = mergeability.tun_output_diagnostics_enabled;
             if (gso_push_observation_active_) mergeability.first_push_failure.BeginPush();
             const bool ok = owner != nullptr
@@ -3040,7 +3044,7 @@ namespace ppp {
                 }
                 gso_push_observation_active_ = false;
             }
-            if (ok && !was_pending && gso_coalescer_.has_pending()) ArmGsoHoldTimerLocked();
+            if (ok) ArmGsoHoldTimerLocked();
             if (!gso_coalescer_.has_pending()) CancelGsoHoldTimerLocked();
             if (!gso_coalescer_.enabled()) gso_merge_active_ = false;
             if (!ok) FailTunWrite(TunWriteFailureSource::GsoCoalescerPush);

@@ -13,7 +13,8 @@ if document.get("error"):
     raise SystemExit(f"iperf3 failed: {document['error']}")
 
 end = document.get("end", {})
-metrics = end.get("sum") or end.get("sum_sent") or {}
+metrics_source = "sum" if end.get("sum") else "sum_sent"
+metrics = end.get(metrics_source) or {}
 seconds = metrics.get("seconds") or 0
 packets = metrics.get("packets") or 0
 if seconds <= 0 or packets <= 0:
@@ -25,6 +26,7 @@ json.dump(
         "packets": packets,
         "pps": packets / seconds,
         "offered_bitrate": offered_bitrate,
+        "metrics_source": f"end.{metrics_source}",
         "lost_packets": metrics.get("lost_packets"),
         "lost_percent": metrics.get("lost_percent"),
         "bits_per_second": metrics.get("bits_per_second"),

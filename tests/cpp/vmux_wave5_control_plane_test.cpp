@@ -41,7 +41,7 @@ BOOST_AUTO_TEST_CASE(ack_tracker_accumulates_multiple_sequences) {
     tracker.Add(6, max_ranges);
 
     BOOST_TEST(!tracker.empty());
-    BOOST_TEST(tracker.size() == 2u);
+    BOOST_REQUIRE_EQUAL(tracker.size(), 2u);
     BOOST_TEST(tracker.largest() == 6u);
 
     const auto& ranges = tracker.ranges();
@@ -61,7 +61,7 @@ BOOST_AUTO_TEST_CASE(ack_tracker_merges_gap_on_late_arrival) {
     BOOST_TEST(tracker.size() == 2u);
 
     tracker.Add(2, max_ranges);
-    BOOST_TEST(tracker.size() == 1u);
+    BOOST_REQUIRE_EQUAL(tracker.size(), 1u);
     BOOST_TEST(tracker.largest() == 3u);
 
     const auto& ranges = tracker.ranges();
@@ -85,7 +85,7 @@ BOOST_AUTO_TEST_CASE(ack_tracker_handles_out_of_order) {
     // Now receive 2 and 4 → merges everything into [1,5].
     tracker.Add(4, max_ranges);
     tracker.Add(2, max_ranges);
-    BOOST_TEST(tracker.size() == 1u);
+    BOOST_REQUIRE_EQUAL(tracker.size(), 1u);
 
     const auto& ranges = tracker.ranges();
     BOOST_TEST(ranges[0].start == 1u);

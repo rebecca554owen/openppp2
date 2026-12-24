@@ -100,111 +100,6 @@ namespace ppp {
             }
 
             /**
-             * @brief Reads exactly the requested buffer length from an async stream.
-             * @param stream Async stream object.
-             * @param buffers Destination buffer sequence.
-             * @param y Coroutine yield context.
-             * @return true when the full buffer is read successfully.
-             */
-            template <typename AsyncWriteStream, typename MutableBufferSequence>
-            bool                                                                async_read(AsyncWriteStream& stream, const MutableBufferSequence& buffers, const boost::asio::yield_context& y) noexcept {
-                if (!buffers.data() || !buffers.size()) {
-                    return false;
-                }
-
-                boost::system::error_code ec;
-                try {
-                    std::size_t bytes_transferred = boost::asio::async_read(stream, constantof(buffers), y[ec]);
-                    if (ec) {
-                        return false;
-                    }
-
-                    return bytes_transferred == buffers.size();
-                }
-                catch (const std::exception&) {
-                    return false;
-                }
-            }
-
-            /**
-             * @brief Performs a single async read_some operation.
-             * @param stream Async stream object.
-             * @param buffers Destination buffer sequence.
-             * @param y Coroutine yield context.
-             * @return true when at least one byte is read successfully.
-             */
-            template <typename AsyncWriteStream, typename MutableBufferSequence>
-            bool                                                                async_read_some(AsyncWriteStream& stream, const MutableBufferSequence& buffers, const boost::asio::yield_context& y) noexcept {
-                if (!buffers.data() || !buffers.size()) {
-                    return false;
-                }
-
-                boost::system::error_code ec;
-                try {
-                    std::size_t bytes_transferred = stream.async_read_some(constantof(buffers), y[ec]);
-                    if (ec) {
-                        return false;
-                    }
-
-                    return bytes_transferred > 0;
-                }
-                catch (const std::exception&) {
-                    return false;
-                }
-            }
-
-            /**
-             * @brief Writes exactly the requested buffer length to an async stream.
-             * @param stream Async stream object.
-             * @param buffers Source buffer sequence.
-             * @param y Coroutine yield context.
-             * @return true when the full buffer is written successfully.
-             */
-            template <typename AsyncWriteStream, typename ConstBufferSequence>
-            bool                                                                async_write(AsyncWriteStream& stream, const ConstBufferSequence& buffers, const boost::asio::yield_context& y) noexcept {
-                if (!buffers.data() || !buffers.size()) {
-                    return false;
-                }
-
-                boost::system::error_code ec;
-                try {
-                    std::size_t bytes_transferred = boost::asio::async_write(stream, constantof(buffers), y[ec]);
-                    if (ec) {
-                        return false;
-                    }
-                    
-                    return bytes_transferred == buffers.size();
-                }
-                catch (const std::exception&) {
-                    return false;
-                }
-            }
-
-            /**
-             * @brief Connects a TCP socket to a validated remote endpoint.
-             * @param socket TCP socket to connect.
-             * @param remoteEP Remote endpoint.
-             * @param y Coroutine yield context.
-             * @return true when connection succeeds.
-             */
-            inline bool                                                         async_connect(boost::asio::ip::tcp::socket& socket, const boost::asio::ip::tcp::endpoint& remoteEP, const boost::asio::yield_context& y) noexcept {
-                boost::asio::ip::address address = remoteEP.address();
-                if (IPEndPoint::IsInvalid(address)) {
-                    return false;
-                }
-
-                int port = remoteEP.port();
-                if (port <= ppp::net::IPEndPoint::MinPort || port > ppp::net::IPEndPoint::MaxPort) {
-                    return false;
-                }
-
-                boost::system::error_code ec;
-                socket.async_connect(remoteEP, y[ec]);
-
-                return ec == boost::system::errc::success; /* b is boost::system::errc::success. */
-            }
-
-            /**
              * @brief Resolves a hostname synchronously and returns the preferred endpoint.
              * @param resolver Resolver instance.
              * @param hostname Hostname string.
@@ -221,23 +116,6 @@ namespace ppp {
                     });
             }
 
-            /**
-             * @brief Resolves a hostname asynchronously and returns the preferred endpoint.
-             * @param resolver Resolver instance.
-             * @param hostname Hostname string.
-             * @param port Target port.
-             * @param y Coroutine yield context.
-             * @return Selected endpoint or fallback any-address endpoint.
-             */
-            template <class TProtocol>
-            boost::asio::ip::basic_endpoint<TProtocol>                          GetAddressByHostName(boost::asio::ip::basic_resolver<TProtocol>& resolver, const char* hostname, int port, const boost::asio::yield_context& y) noexcept {
-                typedef boost::asio::ip::basic_resolver<TProtocol> protocol_resolver;
-
-                return ppp::net::asio::internal::GetAddressByHostName(resolver, hostname, port,
-                    [&y](protocol_resolver& resolver, const char* hostname, const char* service, boost::system::error_code& ec) noexcept {
-                        return resolver.async_resolve(hostname, service, y[ec]);
-                    });
-            }
         }
     }
 }

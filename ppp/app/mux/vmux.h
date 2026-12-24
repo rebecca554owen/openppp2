@@ -66,34 +66,6 @@ namespace vmux {
     template <typename _TKey, typename _TValue>
     using unordered_map                                                         = ppp::unordered_map<_TKey, _TValue>;
 
-    /**
-     * @brief Spawn a coroutine on strand when available, otherwise on context.
-     * @details The detached form is selected for newer Boost versions.
-     * @see https://original.boost.org/doc/libs/1_80_0/doc/html/boost_asio/overview/composition/spawn.html
-     * @see https://original.boost.org/doc/libs/1_79_0/doc/html/boost_asio/overview/composition/spawn.html
-     */
-#if BOOST_VERSION >= 108000
-#define vmux_spawn(context_ptr, strand_ptr, fx) \
-    if (NULLPTR != strand_ptr) {                   \
-        boost::asio::spawn(*strand_ptr,         \
-            fx,                                 \
-            boost::asio::detached);             \
-    }                                           \
-    else {                                      \
-        boost::asio::spawn(*context_ptr,        \
-            fx,                                 \
-            boost::asio::detached);             \
-    }
-#else
-#define vmux_spawn(context_ptr, strand_ptr, fx) \
-    if (NULLPTR != strand_ptr) {                   \
-        boost::asio::spawn(*strand_ptr, fx);    \
-    }                                           \
-    else {                                      \
-        boost::asio::spawn(*context_ptr, fx);   \
-    }
-#endif
-
     template <typename T>
     /**
      * @brief Convert a value to vmux string type.
@@ -126,14 +98,5 @@ namespace vmux {
         return ppp::threading::Executors::Post(context, strand, std::move(handler));
     }
 
-    template <class TProtocol>
-    /**
-     * @brief Build an IPv4 any-address endpoint for a protocol.
-     * @tparam TProtocol asio protocol type.
-     * @param port Endpoint port.
-     * @return Endpoint bound to 0.0.0.0:port.
-     */
-    static boost::asio::ip::basic_endpoint<TProtocol>                           vmux_any_address_v4(int port) noexcept {
-        return ppp::net::IPEndPoint::AnyAddressV4<TProtocol>(port);
-    }
+
 }

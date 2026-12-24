@@ -10,9 +10,10 @@ namespace ppp
 {
     namespace win32
     {
-        bool                       Win32Variant_Callvirt(IWbemServices* services, IWbemClassObject* obj, const _bstr_t& clazz, const _bstr_t& method, ppp::function<bool(IWbemClassObject*)>&& internal_call) noexcept;
+        bool                       Win32Variant_Callvirt(IWbemServices* services, IWbemClassObject* obj, const _bstr_t& clazz, const _bstr_t& method, ppp::function<HRESULT(IWbemClassObject*)>&& internal_call) noexcept;
          
-        inline ppp::string         VARIANT_string(BSTR& bstrVal)
+        // Convert a borrowed BSTR; its owner remains responsible for release.
+        inline ppp::string         VARIANT_copy_bstr(BSTR bstrVal)
         {
             ppp::string result;
             LPSTR str = _com_util::ConvertBSTRToString(bstrVal);
@@ -22,6 +23,13 @@ namespace ppp
                 delete[] str;
             }
 
+            return result;
+        }
+
+        // Preserve the consuming overload for BSTR copies owned by the caller.
+        inline ppp::string         VARIANT_string(BSTR& bstrVal)
+        {
+            ppp::string result = VARIANT_copy_bstr(bstrVal);
             SysFreeString(bstrVal);
             return result;
         }
@@ -31,7 +39,7 @@ namespace ppp
             ppp::string result;
             if (vt.vt & VT_BSTR)
             {
-                result = VARIANT_string(vt.bstrVal);
+                result = VARIANT_copy_bstr(vt.bstrVal);
             }
 
             if (vt.vt != VT_EMPTY)

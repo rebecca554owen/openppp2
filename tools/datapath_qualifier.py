@@ -25,38 +25,6 @@ PROCESS_CORES_MAX = 1.02
 # PPP and iperf intentionally compete on the same selected CPU.
 PROCESS_CORES_MIN = 0.9
 
-# A failed push is not a stack-level invariant for native/lwIP; it only
-# exists when the TUN output diagnostics are enabled, which the runner does
-# for XTCP stall-diagnostics cells. We therefore check it only when the
-# diagnostic is present in the datapath JSON.
-NON_XTCP_SKIP_KEYS = frozenset({"first_push_failure"})
-
-
-def parse_softirqs_other(text: str) -> int:
-    """Return the sum of NET_RX/NET_TX deltas on non-selected CPUs.
-
-    This only indicates possible migration or peer-side processing; it is a
-    diagnostic, not a qualifier failure.
-    """
-    counters: dict[str, list[int]] = {}
-    for line in text.splitlines():
-        parts = line.split()
-        if len(parts) >= 2 and parts[0] in ("NET_RX:", "NET_TX:"):
-            event = parts[0][:-1]
-            try:
-                counters[event] = [int(value) for value in parts[1:]]
-            except ValueError:
-                raise ValueError(f"invalid {event} softirq counter") from None
-    if set(counters) != {"NET_RX", "NET_TX"}:
-        raise ValueError("NET_RX/NET_TX missing from /proc/softirqs")
-    other_total = 0
-    for event, values in counters.items():
-        # Column headers like CPU0/CPU1 are not integers; skip them.
-        numeric = [value for value in values if isinstance(value, int)]
-        other_total += sum(numeric[1:])  # CPU0 is the selected client CPU
-    return other_total
-
-
 def _diagnostic_present(state: Path) -> bool:
     datapath = state / "datapath-client.jsonl"
     if not datapath.is_file():

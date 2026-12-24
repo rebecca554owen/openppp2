@@ -19,20 +19,19 @@ ErrorCodes.def (X-macro catalog)
   ├─ Error.h: ErrorCode enum and count
   └─ ErrorHandler.cpp: descriptor table
        └─ SetLastErrorCode
-            ├─ per-thread code and timestamp
+            ├─ per-thread code
             ├─ process-wide code and timestamp atomics
             └─ synchronous keyed callbacks
 ```
 
-`ErrorCodes.def` is the sole catalog source. At the source verified by this
-page, its 628 rows are classified as 9 `kInfo`, 64 `kWarning`, 531 `kError`,
-and 24 `kFatal`.
+`ErrorCodes.def` is the sole catalog source; see [Error codes](ERROR_CODES.md)
+for the generated numeric range and classification.
 
 ## State model
 
-Each thread has function-local `thread_local` storage for its last code and
-last tick value. `GetLastErrorCode()` reads that calling-thread state; the
-thread-local tick is not exposed by a free getter.
+Each thread has function-local `thread_local` storage for its last error code.
+`GetLastErrorCode()` reads that calling-thread state; the tick is captured once
+per setter call for the process-wide observation.
 
 `SetLastErrorCode()` also publishes a code and tick value to two independent
 process-wide atomics using `memory_order_relaxed`. The code is stored before
@@ -46,20 +45,10 @@ be strictly increasing.
 
 ## Notification dispatch
 
-After updating state, `SetLastErrorCode()` iterates the registered handler
-list on the caller's thread:
-
-- dispatch is synchronous and uses the list's current order;
-- each callback receives the numeric error value;
-- exceptions from a callback are swallowed;
-- a thread-local guard blocks recursive callback re-dispatch;
-- a nested setter call still publishes its error state before the guard returns.
-
-The handler list has no mutex and is not copied for dispatch. Register all
-handlers before concurrent runtime activity, and do not mutate registrations
-while dispatch can occur. Registration is keyed: an existing key is replaced,
-and a null handler removes an existing key. There is no separate unregister
-function.
+After publishing state, `SetLastErrorCode()` dispatches inline on the setter's
+thread. The list is not copied or mutex-protected; nested setters still publish
+state. See the [callback and registration API](ERROR_HANDLING_API.md#callbacks-and-registration)
+for ordering, recursion, exceptions and the initialization-only registration contract.
 
 ## Formatting and severity
 

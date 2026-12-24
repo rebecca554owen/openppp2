@@ -71,7 +71,7 @@ TCP Fast Open where supported.
 
 **Type:** int · **If omitted:** `0`
 
-TCP send / receive buffer sizes. `0` normally uses the system default. At VMUX application ingress, `rwnd=0` requests a 256 KiB receive buffer so TCP applies backpressure before the tunnel builds seconds of unread data. An explicit `rwnd` takes precedence. Linux raw TCP multipath carriers also limit unsent bytes independently of `cwnd`; bytes already in flight are not capped by that option.
+TCP send / receive buffer sizes. `0` normally uses the system default. At VMUX application ingress, `rwnd=0` requests a 256 KiB receive buffer so TCP applies backpressure before the tunnel builds seconds of unread data. An explicit `rwnd` takes precedence. The retained Linux raw TCP multipath `LimitMultipathUnsentBytes()` hook is a no-op; OPENPPP2 no longer programs `TCP_NOTSENT_LOWAT` through it. VMUX credit and host TCP buffering are separate.
 
 ## `udp`
 

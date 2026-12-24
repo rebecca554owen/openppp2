@@ -2,7 +2,7 @@
 
 > Status: Current
 > Type: Reference
-> Last verified: local workspace, 2026-10-07
+> Last verified: catalog source and numeric semantics at 9b8341ca
 > Parent index: [Reference index](README.md)
 > Chinese: [中文版本](ERROR_CODES_CN.md)
 > Related: [Error handling API](ERROR_HANDLING_API.md) · [Diagnostics error system](DIAGNOSTICS_ERROR_SYSTEM.md)
@@ -24,15 +24,7 @@ a hand-maintained enumeration.
 
 ## Current catalog
 
-At the local workspace source verified on 2026-10-07, the catalog contains **632** entries. The policy runtime changes are planned for v2.1.7 and are not in v2.1.6; successful publication of v2.1.7 is not confirmed, so this count does not describe those releases.
-
-| Severity | Entries |
-|---|---:|
-| `kInfo` | 9 |
-| `kWarning` | 64 |
-| `kError` | 534 |
-| `kFatal` | 25 |
-| **Total** | **632** |
+Use the [catalog at the source revision](../../ppp/diagnostics/ErrorCodes.def); entry counts and severity distribution are source-derived, not a maintained version or release table.
 
 `ErrorSeverity::kWarn` is the declared enum member and
 `ErrorSeverity::kWarning` is its alias; the X-macro catalog uses the alias
@@ -41,8 +33,8 @@ spelling. No current catalog row uses `kTrace` or `kDebug`.
 ## Numeric values and validation
 
 `ErrorCode` is a `uint32_t` enum generated in definition order.
-`kErrorCodeCount` is 632 and `kErrorCodeMax` is its exclusive upper bound at
-this local workspace revision. Use named enum values when possible. When receiving a raw
+`kErrorCodeCount` is generated from the catalog; `kErrorCodeMax` equals that
+count and is the exclusive upper bound. Use named enum values when possible. When receiving a raw
 integer, validate it with `IsValidErrorCodeValue(int)` before converting it to
 `ErrorCode`.
 
@@ -58,7 +50,7 @@ external consumer can persist numeric values across revisions.
 
 ## Policy additions in the workspace
 
-The current local `ErrorCodes.def` adds these three enum entries:
+Policy and proxy-related named entries in `ErrorCodes.def` include:
 
 | Code | Severity | Meaning |
 |---|---|---|
@@ -83,8 +75,8 @@ policy explicitly.
 
 When the catalog changes, modify `ErrorCodes.def` as the source of truth and
 re-check generated enum/descriptor behavior and the count distribution. Keep
-this reference and its Chinese peer aligned with the source; do not preserve a
-partial table that can become stale.
+this reference and its Chinese peer aligned with the source; do not duplicate
+the generated counts in prose.
 
 ## Source references
 

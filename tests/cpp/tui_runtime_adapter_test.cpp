@@ -19,7 +19,9 @@ static bool ContainsLine(const std::vector<std::string>& lines, const char* need
         label.resize(std::max<std::size_t>(22, label.size()), ' ');
         expected = label + ": " + value;
     }
-    return ppp::app::tui::ContainsLine(lines, expected.c_str());
+    return std::any_of(lines.begin(), lines.end(), [&](const std::string& line) {
+        return line.find(expected) != std::string::npos;
+    });
 }
 
 BOOST_AUTO_TEST_CASE(connected_snapshot_renders_effective_mux_state) {

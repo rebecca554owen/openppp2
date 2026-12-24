@@ -5,7 +5,6 @@ import NetworkExtension
 
 final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var adapter: OpenPPP2PacketTunnelAdapter?
-    private var lastOptions = PacketTunnelOptions()
     private var telemetrySettings = TelemetrySettings.disabled
     private var debugSettings = DebugSettings()
     private var lastDiagnosticsJson = "{}"
@@ -29,7 +28,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let telemetry = Self.readTelemetry(from: providerConfiguration)
         let debug = Self.readDebug(from: providerConfiguration)
         let configJson = providerConfiguration?["configJson"] as? String ?? "{}"
-        lastOptions = launchOptions
         telemetrySettings = telemetry
         debugSettings = debug
         startNetworkPathMonitor(settings: telemetry)

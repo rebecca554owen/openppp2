@@ -1,5 +1,8 @@
 #include <ppp/app/client/WindowsIPv6Snapshot.h>
 
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <cassert>
 #include <string>
 

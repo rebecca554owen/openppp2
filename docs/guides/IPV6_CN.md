@@ -7,7 +7,7 @@
 > **用途：** 让服务端给客户端分配 IPv6 并经服务端访问 IPv6 网络。
 > **读者：** 部署服务端的运维人员。
 > **上级索引：** [指南](README_CN.md) · **English:** [IPv6](IPV6.md)
-> **前提：** Linux 服务端以 root 或 `CAP_NET_ADMIN` 运行，具备 `/dev/net/tun`；`nat66` 还需要 `ip6tables`，`gua` 需要可路由的全球单播前缀。
+> **前提：** Linux 服务端以 root 运行，具备 `/dev/net/tun`；`nat66` 还需要 `ip6tables`，`gua` 需要可路由的全球单播前缀。
 > **不包括：** Windows、macOS、Android 上的服务端 IPv6，以及移动端 VPN 框架内部实现。
 > **下一参考：** 平台限制参阅[平台说明](PLATFORMS_CN.md)，主机部署参阅[部署](../operations/DEPLOYMENT_CN.md)。
 
@@ -56,7 +56,7 @@
 
 其他名字（`enabled`、`prefix`、`uplink`、`lease_duration` 等）都不会被读取。
 
-服务端需要 root（或 `CAP_NET_ADMIN`）和可用的 `/dev/net/tun`。启动时程序会创建专用的转发网卡，并为每个在线客户端添加一条 `/128` 路由。
+原生服务端需要 root 和可用的 `/dev/net/tun`；见[平台权限](PLATFORMS_CN.md)。启动时程序会创建专用的转发网卡，并为每个在线客户端添加一条 `/128` 路由。
 
 ## 4. 地址如何分配
 

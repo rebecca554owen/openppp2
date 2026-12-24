@@ -65,19 +65,6 @@ endforeach()
 
 enable_testing()
 
-set(OPENPPP2_AGGREGATOR_LOADER_TEST_SUPPORT
-    support/aggregator_loader_test_stubs.cpp
-    support/fake_aggligator/common/aggligator/aggligator.cpp
-    support/dns_host_wiring_switcher_stub.cpp
-    support/ppp_test_stubs.cpp
-    "${OPENPPP2_ROOT}/ppp/hash/hash_bytes.cpp"
-    "${OPENPPP2_ROOT}/ppp/app/client/AggregatorLoader.cpp"
-    "${OPENPPP2_ROOT}/ppp/diagnostics/Error.cpp"
-    "${OPENPPP2_ROOT}/ppp/diagnostics/ErrorHandler.cpp"
-    "${OPENPPP2_ROOT}/ppp/diagnostics/Telemetry.cpp"
-    "${OPENPPP2_ROOT}/ppp/app/client/SwitcherTimeoutRegistry.cpp"
-    "${OPENPPP2_ROOT}/ppp/app/client/route/NetworkOwnership.cpp")
-
 set(OPENPPP2_TRANSPORT_AUTH_BINDING_SOURCES
     "${OPENPPP2_ROOT}/ppp/cryptography/noise/NoisePsk.cpp"
     "${OPENPPP2_ROOT}/ppp/transmissions/NoisePskAuthenticatedCarrierBinding.cpp")
@@ -141,7 +128,7 @@ function(openppp2_add_cpp_test target)
             -fno-omit-frame-pointer)
         target_link_options(${target} PRIVATE -fsanitize=thread)
     endif()
-    if(target STREQUAL "runtime_snapshot_test" OR target STREQUAL "runtime_stats_json_test" OR target STREQUAL "p2p_replay_window_test" OR target STREQUAL "base64_test" OR target STREQUAL "dns_server_validation_test" OR target STREQUAL "dns_wire_validation_test" OR target STREQUAL "sysctl_validation_test" OR target STREQUAL "dns_redirect_plan_test" OR target STREQUAL "dns_reachability_test" OR target STREQUAL "dns_response_handler_test" OR target STREQUAL "dns_route_dispatcher_test" OR target STREQUAL "dns_udp_relay_test" OR target STREQUAL "dns_host_ports_test" OR target STREQUAL "dns_host_interface_test" OR target STREQUAL "dns_host_wiring_test" OR target STREQUAL "dns_session_context_test" OR target STREQUAL "dns_controller_test" OR target STREQUAL "route_host_ports_test" OR target STREQUAL "route_host_interface_test" OR target STREQUAL "route_state_test" OR target STREQUAL "route_coordinator_test" OR target STREQUAL "network_ownership_test" OR target STREQUAL "network_recovery_journal_test" OR target STREQUAL "linux_route_platform_contract_test" OR target STREQUAL "route_platform_adapters_test" OR target STREQUAL "windows_route_snapshot_test" OR target STREQUAL "windows_ipv6_snapshot_test" OR target STREQUAL "aggregator_loader_test" OR target STREQUAL "fake_ip_pool_test" OR target STREQUAL "dns_fake_ip_response_test" OR target STREQUAL "quic_reject_rate_limit_test" OR target STREQUAL "client_bypass_route_loader_test" OR target STREQUAL "exchanger_static_echo_channel_test" OR target STREQUAL "switcher_timeout_registry_test" OR target STREQUAL "peer_prefix_route_entry_test" OR target STREQUAL "peer_prefix_route_from_json_test" OR target STREQUAL "client_datagram_port_manager_test" OR target STREQUAL "server_datagram_port_manager_test" OR target STREQUAL "static_datagram_port_manager_test" OR target STREQUAL "peer_route_announce_policy_test" OR target STREQUAL "tcp_mss_clamp_test" OR target STREQUAL "icmp_path_mtu_test" OR target STREQUAL "client_bootstrap_policy_test")
+    if(target STREQUAL "runtime_snapshot_test" OR target STREQUAL "runtime_stats_json_test" OR target STREQUAL "p2p_replay_window_test" OR target STREQUAL "base64_test" OR target STREQUAL "dns_server_validation_test" OR target STREQUAL "dns_wire_validation_test" OR target STREQUAL "sysctl_validation_test" OR target STREQUAL "dns_redirect_plan_test" OR target STREQUAL "dns_reachability_test" OR target STREQUAL "dns_response_handler_test" OR target STREQUAL "dns_route_dispatcher_test" OR target STREQUAL "dns_udp_relay_test" OR target STREQUAL "dns_session_context_test" OR target STREQUAL "dns_controller_test" OR target STREQUAL "route_state_test" OR target STREQUAL "route_coordinator_test" OR target STREQUAL "network_ownership_test" OR target STREQUAL "network_recovery_journal_test" OR target STREQUAL "linux_route_platform_contract_test" OR target STREQUAL "route_platform_adapters_test" OR target STREQUAL "windows_route_snapshot_test" OR target STREQUAL "windows_ipv6_snapshot_test" OR target STREQUAL "aggregator_loader_test" OR target STREQUAL "fake_ip_pool_test" OR target STREQUAL "dns_fake_ip_response_test" OR target STREQUAL "quic_reject_rate_limit_test" OR target STREQUAL "client_bypass_route_loader_test" OR target STREQUAL "exchanger_static_echo_channel_test" OR target STREQUAL "switcher_timeout_registry_test" OR target STREQUAL "peer_prefix_route_entry_test" OR target STREQUAL "peer_prefix_route_from_json_test" OR target STREQUAL "client_datagram_port_manager_test" OR target STREQUAL "server_datagram_port_manager_test" OR target STREQUAL "static_datagram_port_manager_test" OR target STREQUAL "peer_route_announce_policy_test" OR target STREQUAL "tcp_mss_clamp_test" OR target STREQUAL "icmp_path_mtu_test" OR target STREQUAL "client_bootstrap_policy_test")
         target_link_libraries(${target} PRIVATE OpenSSL::SSL OpenSSL::Crypto)
     endif()
     if(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
@@ -241,29 +228,19 @@ if(ENABLE_XTCP_TESTS)
         target_link_libraries(${_xtcp_resume_test} PRIVATE xtcp_static)
     endforeach()
 
-    openppp2_add_cpp_test(xtcp_runtime_adapter_test SOURCES
-        xtcp_runtime_adapter_test.cpp
-        "${OPENPPP2_ROOT}/ppp/app/client/xtcp/XtcpNdiBackend.cpp"
-        "${OPENPPP2_ROOT}/ppp/app/client/xtcp/XtcpPoolLease.cpp"
-        "${OPENPPP2_ROOT}/ppp/app/client/xtcp/XtcpRuntime.cpp")
-    target_compile_definitions(xtcp_runtime_adapter_test PRIVATE
-        PPP_ENABLE_XTCP=1
-        PPP_XTCP_HAS_TIMER_DEADLINE=1
-        PPP_XTCP_RUNTIME_TESTING=1)
-    target_link_libraries(xtcp_runtime_adapter_test PRIVATE
-        xtcp_static Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
-
-    openppp2_add_cpp_test(xtcp_queue_mode_lifecycle_test SOURCES
-        xtcp_queue_mode_lifecycle_test.cpp
-        "${OPENPPP2_ROOT}/ppp/app/client/xtcp/XtcpNdiBackend.cpp"
-        "${OPENPPP2_ROOT}/ppp/app/client/xtcp/XtcpPoolLease.cpp"
-        "${OPENPPP2_ROOT}/ppp/app/client/xtcp/XtcpRuntime.cpp")
-    target_compile_definitions(xtcp_queue_mode_lifecycle_test PRIVATE
-        PPP_ENABLE_XTCP=1
-        PPP_XTCP_HAS_TIMER_DEADLINE=1
-        PPP_XTCP_RUNTIME_TESTING=1)
-    target_link_libraries(xtcp_queue_mode_lifecycle_test PRIVATE
-        xtcp_static Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
+    foreach(_xtcp_runtime_test xtcp_runtime_adapter_test xtcp_queue_mode_lifecycle_test)
+        openppp2_add_cpp_test(${_xtcp_runtime_test} SOURCES
+            ${_xtcp_runtime_test}.cpp
+            "${OPENPPP2_ROOT}/ppp/app/client/xtcp/XtcpNdiBackend.cpp"
+            "${OPENPPP2_ROOT}/ppp/app/client/xtcp/XtcpPoolLease.cpp"
+            "${OPENPPP2_ROOT}/ppp/app/client/xtcp/XtcpRuntime.cpp")
+        target_compile_definitions(${_xtcp_runtime_test} PRIVATE
+            PPP_ENABLE_XTCP=1
+            PPP_XTCP_HAS_TIMER_DEADLINE=1
+            PPP_XTCP_RUNTIME_TESTING=1)
+        target_link_libraries(${_xtcp_runtime_test} PRIVATE
+            xtcp_static Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
+    endforeach()
 
     openppp2_add_cpp_test(xtcp_ndi_memory_probe SOURCES
         xtcp_ndi_memory_probe.cpp
@@ -1078,7 +1055,17 @@ openppp2_add_cpp_test(aggregator_loader_test SOURCES
     aggregator_loader_test.cpp
     support/network_recovery_route_stub.cpp
     support/network_recovery_windows_stub.cpp
-    ${OPENPPP2_AGGREGATOR_LOADER_TEST_SUPPORT}
+    support/aggregator_loader_test_stubs.cpp
+    support/fake_aggligator/common/aggligator/aggligator.cpp
+    support/dns_host_wiring_switcher_stub.cpp
+    support/ppp_test_stubs.cpp
+    "${OPENPPP2_ROOT}/ppp/hash/hash_bytes.cpp"
+    "${OPENPPP2_ROOT}/ppp/app/client/AggregatorLoader.cpp"
+    "${OPENPPP2_ROOT}/ppp/diagnostics/Error.cpp"
+    "${OPENPPP2_ROOT}/ppp/diagnostics/ErrorHandler.cpp"
+    "${OPENPPP2_ROOT}/ppp/diagnostics/Telemetry.cpp"
+    "${OPENPPP2_ROOT}/ppp/app/client/SwitcherTimeoutRegistry.cpp"
+    "${OPENPPP2_ROOT}/ppp/app/client/route/NetworkOwnership.cpp"
     "${OPENPPP2_ROOT}/ppp/app/client/NetworkRecoveryJournal.cpp")
 target_include_directories(aggregator_loader_test BEFORE PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/support/fake_aggligator")
@@ -1153,20 +1140,20 @@ openppp2_add_cpp_test(static_datagram_port_manager_test SOURCES
     "${OPENPPP2_ROOT}/ppp/hash/hash_bytes.cpp"
     "${OPENPPP2_ROOT}/ppp/app/server/udp/StaticDatagramPortManager.cpp"
     "${OPENPPP2_ROOT}/ppp/app/server/udp/StaticUdpRelayHost.cpp")
+set(_mtu_test_common_sources
+    support/socket_default_ttl_stub.cpp
+    "${OPENPPP2_ROOT}/ppp/net/native/checksum.cpp"
+    "${OPENPPP2_ROOT}/ppp/diagnostics/Error.cpp"
+    "${OPENPPP2_ROOT}/ppp/diagnostics/ErrorHandler.cpp"
+    "${OPENPPP2_ROOT}/ppp/diagnostics/Telemetry.cpp")
 openppp2_add_cpp_test(tcp_mss_clamp_test SOURCES
     tcp_mss_clamp_test.cpp
-    support/socket_default_ttl_stub.cpp
-    "${OPENPPP2_ROOT}/ppp/net/native/checksum.cpp"
-    "${OPENPPP2_ROOT}/ppp/diagnostics/Error.cpp"
-    "${OPENPPP2_ROOT}/ppp/diagnostics/ErrorHandler.cpp"
-    "${OPENPPP2_ROOT}/ppp/diagnostics/Telemetry.cpp")
+    ${_mtu_test_common_sources})
 openppp2_add_cpp_test(icmp_path_mtu_test SOURCES
     icmp_path_mtu_test.cpp
-    support/socket_default_ttl_stub.cpp
-    "${OPENPPP2_ROOT}/ppp/net/native/checksum.cpp"
-    "${OPENPPP2_ROOT}/ppp/diagnostics/Error.cpp"
-    "${OPENPPP2_ROOT}/ppp/diagnostics/ErrorHandler.cpp"
-    "${OPENPPP2_ROOT}/ppp/diagnostics/Telemetry.cpp")
+    support/icmp_path_mtu_cross_tu.cpp
+    ${_mtu_test_common_sources})
+unset(_mtu_test_common_sources)
 # The client's downstream UDP fast path must emit the same bytes as the frame-object path.
 openppp2_add_cpp_test(udp_frame_ipv4_packet_test SOURCES
     udp_frame_ipv4_packet_test.cpp
@@ -1184,15 +1171,7 @@ if(ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 openppp2_add_cpp_test(coroutine_backend_switch_test SOURCES coroutine_backend_switch_test.cpp)
 target_link_libraries(coroutine_backend_switch_test PRIVATE boost_context Threads::Threads)
-openppp2_add_cpp_test(yield_context_test SOURCES
-    yield_context_test.cpp
-    support/yield_context_test_stubs.cpp
-    "${OPENPPP2_ROOT}/ppp/coroutines/YieldContext.cpp"
-    "${OPENPPP2_ROOT}/ppp/diagnostics/Error.cpp"
-    "${OPENPPP2_ROOT}/ppp/diagnostics/ErrorHandler.cpp"
-    "${OPENPPP2_ROOT}/ppp/diagnostics/Telemetry.cpp")
-target_link_libraries(yield_context_test PRIVATE boost_context Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
-foreach(_test yield_context_exception_test yield_context_stack_test yield_context_multi_iocontext_test)
+foreach(_test yield_context_test yield_context_exception_test yield_context_stack_test yield_context_multi_iocontext_test)
     openppp2_add_cpp_test(${_test} SOURCES
         ${_test}.cpp
         support/yield_context_test_stubs.cpp

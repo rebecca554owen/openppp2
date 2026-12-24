@@ -414,8 +414,15 @@ void NetworkRecoveryJournal::Close() noexcept { open_ = false; entries_.clear();
 
 bool NetworkRecoveryJournal::Rewrite(std::string* error) {
     if (!open_) { Error(error, "journal is not open"); return false; }
+    for (const Entry& entry : entries_) {
+        if (entry.resource.size() > kMaxFieldBytes || entry.target.size() > kMaxFieldBytes ||
+            entry.before.size() > kMaxFieldBytes || entry.after.size() > kMaxFieldBytes) {
+            Error(error, "journal field exceeds size limit"); return false;
+        }
+    }
     const std::string body = Body(entries_);
     const std::string bytes = "NWRJ|1|" + Encode(owner_) + "|" + Hex(Checksum(body)) + "\n" + body;
+    if (bytes.size() > kMaxBytes) { Error(error, "journal exceeds size limit"); return false; }
     return WriteAtomic(fs::path(directory_), fs::path(directory_) / "network-recovery.journal", bytes, options_, error);
 }
 

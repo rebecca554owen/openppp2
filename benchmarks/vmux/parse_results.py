@@ -256,6 +256,8 @@ def validate_rollout_gate(results):
         flow = by_scenario["flow-one-flow"]
         off_throughput = statistics.fmean(i["metrics"]["throughput_mbps"] for i in off)
         flow_throughput = statistics.fmean(i["metrics"]["throughput_mbps"] for i in flow)
+        if off_throughput <= 0:
+            fail("rollout", "mux-off throughput must be positive for comparison")
         if flow_throughput < off_throughput * 0.95:
             fail("rollout", "flow throughput is below 95% of mux-off")
         off_p99 = statistics.fmean(i["metrics"]["p99_latency_ms"] for i in off)

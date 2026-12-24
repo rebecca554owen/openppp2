@@ -9,6 +9,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+# stdafx in headers: baseline grows only with new headers, fail only if count increases
+# 103 -> 105: P2-e adds ServerUdpRelayHost.h + ServerDatagramPortManager.h, mirroring the client udp headers.
+# 105 -> 107: P2-f adds StaticUdpRelayHost.h + StaticDatagramPortManager.h for the static-echo table.
+# 107 -> 109: PMTU hardening adds VirtualEthernetPathMtu.h + VirtualEthernetTcpMss.h.
+# 109 -> 110: MultipathConfiguration.h keeps typed AppConfiguration fields using ppp::string/vector.
+# 110 -> 111: TransmissionFrameLimits.h shares the PPP buffer-based wire limit.
 STDAFX_BASELINE = 111
 
 SOURCE_SUFFIXES = {".h", ".cpp"}

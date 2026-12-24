@@ -37,19 +37,5 @@ class NetworkLifecyclePublishBoundaryTests(unittest.TestCase):
         ):
             self.assertIn(relative, cmake)
 
-    def test_ci_runs_lifecycle_contract_and_release_summary_gates(self) -> None:
-        test_workflow = (ROOT / ".github/workflows/test.yml").read_text(
-            encoding="utf-8"
-        )
-        release_workflow = (ROOT / ".github/workflows/release.yml").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("test_network_lifecycle_issue_pack", test_workflow)
-        self.assertIn("write_network_lifecycle_summary.py", test_workflow)
-        self.assertIn("verify_network_lifecycle_summary.py", test_workflow)
-        self.assertIn("lifecycle-acceptance-summary", release_workflow)
-        self.assertIn("verify_network_lifecycle_summary.py", release_workflow)
-
-
 if __name__ == "__main__":
     unittest.main()

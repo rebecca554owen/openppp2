@@ -55,7 +55,7 @@ unknown 描述符回退。
 
 ## 回调与注册
 
-`SetLastErrorCode` 在设置者线程上同步调用已注册回调，并按注册表顺序执行。
+`SetLastErrorCode` 在设置者线程上按注册表顺序同步传入错误码数值；handler 列表不复制、无 mutex。
 每个回调抛出的异常都会被吞掉。线程局部递归保护会阻止回调内部嵌套调用
 `SetLastErrorCode` 时再次分发回调；该嵌套调用仍会更新本地和全局错误状态。
 

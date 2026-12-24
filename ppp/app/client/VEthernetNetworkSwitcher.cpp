@@ -98,25 +98,6 @@ bool ParseUpdateBootstrap(const std::vector<std::string>& uris,
 }
 }
 
-#if defined(_ANDROID)
-#include <android/log.h>
-#include <android/OpenPPP2VpnProtectBridge.h>
-
-static bool AndroidDnsRedirectTraceEnabled() noexcept {
-#ifdef NDEBUG
-    return false;
-#else
-    return true;
-#endif
-}
-
-#define ANDROID_DNS_REDIRECT_TRACE(...) \
-    do { \
-        if (AndroidDnsRedirectTraceEnabled()) { \
-            __android_log_print(ANDROID_LOG_INFO, "openppp2", __VA_ARGS__); \
-        } \
-    } while (0)
-#endif
 
 /**
  * @file VEthernetNetworkSwitcher.cpp
@@ -552,7 +533,7 @@ namespace ppp {
                 if (tcp_stack_mode_ != ppp::app::TcpStackMode::Xtcp) {
                     return false;
                 }
-                const std::shared_ptr<xtcp::XtcpRuntime> runtime = xtcp_runtime_;
+                const std::shared_ptr<xtcp::XtcpRuntime> runtime = std::atomic_load(&xtcp_runtime_);
                 if (NULLPTR == runtime) {
                     return false;
                 }
@@ -584,7 +565,7 @@ namespace ppp {
                 ppp::app::runtime::RuntimeReadiness readiness =
                     ppp::app::runtime::BuildClientRuntimeReadiness(facts);
                 if (tcp_stack_mode_ == ppp::app::TcpStackMode::Xtcp) {
-                    const std::shared_ptr<xtcp::XtcpRuntime> runtime = xtcp_runtime_;
+                    const std::shared_ptr<xtcp::XtcpRuntime> runtime = std::atomic_load(&xtcp_runtime_);
                     readiness.policy = readiness.policy && runtime && runtime->IsReady();
                 }
                 return readiness;
@@ -1025,7 +1006,7 @@ namespace ppp {
                 if (tcp_stack_mode_ != ppp::app::TcpStackMode::Xtcp) {
                     return false;
                 }
-                const std::shared_ptr<xtcp::XtcpRuntime> runtime = xtcp_runtime_;
+                const std::shared_ptr<xtcp::XtcpRuntime> runtime = std::atomic_load(&xtcp_runtime_);
                 return runtime && runtime->IsReady();
             }
 
@@ -1038,7 +1019,7 @@ namespace ppp {
                 }
                 if (tcp_stack_mode_ == ppp::app::TcpStackMode::Xtcp &&
                     proto == ppp::net::native::ip_hdr::IP_PROTO_TCP) {
-                    const std::shared_ptr<xtcp::XtcpRuntime> runtime = xtcp_runtime_;
+                    const std::shared_ptr<xtcp::XtcpRuntime> runtime = std::atomic_load(&xtcp_runtime_);
                     if (NULLPTR != runtime) {
                         runtime->SubmitIPv4Tcp(packet, packet_length);
                     }
@@ -1138,9 +1119,6 @@ namespace ppp {
             /** @brief Creates QoS controller with configured bandwidth policy. */
             std::shared_ptr<ppp::transmissions::ITransmissionQoS> VEthernetNetworkSwitcher::NewQoS() noexcept {
                 int64_t bandwidth = std::max<int64_t>(0, configuration_->client.bandwidth);
-                if (bandwidth < 0) {
-                    bandwidth *= (1024 >> 3); /* Kbps. */
-                }
 
                 std::shared_ptr<boost::asio::io_context> context = GetContext();
                 return make_shared_object<ppp::transmissions::ITransmissionQoS>(context, bandwidth);

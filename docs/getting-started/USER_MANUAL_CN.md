@@ -26,7 +26,7 @@ OPENPPP2 是一个单文件、跨平台的虚拟网络程序 `ppp`。同一个�
 
 ## 2. 选择安装包
 
-发行页每个版本提供以下构建包（核心 `ppp` 包解压后得到 `ppp` 或 `ppp.exe`）：
+当前[发布包清单](../../.github/workflows/release.yml)包含以下常规包；以具体 tag 的实际发布制品为准，历史版本不一定符合这张表。核心包解压后得到 `ppp` 或 `ppp.exe`。
 
 | 平台 | 包名 | 说明 |
 |---|---|---|
@@ -36,18 +36,19 @@ OPENPPP2 是一个单文件、跨平台的虚拟网络程序 `ppp`。同一个�
 | | `openppp2-linux-amd64-{io-uring,tc,tc-io-uring,tc-simd,io-uring-simd,tc-io-uring-simd}.zip` | 显式 io_uring / SYSNAT / SIMD 构建变体 |
 | | `openppp2-linux-amd64-debian10.zip` | 面向较旧的 glibc |
 | Linux 其他架构 | `openppp2-linux-{aarch64,armv7l,riscv64,ppc64el,s390x,mipsel}-cross.zip` | 通用兼容档位的跨架构构建包 |
-| Windows | `openppp2-windows-x64-Release.zip`、`openppp2-windows-ARM64-Release.zip` | |
+| Windows 内核 | `openppp2-windows-x64-Release.zip`、`openppp2-windows-ARM64-Release.zip` | 原生可执行文件及平台文件 |
+| Windows x64 图形界面 | `openppp2-slint-windows-x64.zip` | 未签名 Slint 便携 ZIP，附匹配内核；[发行与回滚说明](../operations/releases/v2.1.10.4.md) |
 | macOS | `openppp2-darwin-arm64.zip`、`openppp2-darwin-x86_64.zip` | |
 | Android | `app-release.apk`、`openppp2-android-{arm64-v8a,armeabi-v7a,x86,x86_64}.zip` | 可直接安装的 APK，以及供 App 集成的原生库 |
 | Guardian | `guardian-linux-{amd64,arm64}.tar.gz`、`guardian-darwin-{amd64,arm64}.tar.gz`、`guardian-windows-amd64.zip` | 本机守护进程与管理界面 |
 
-文件名带 `-asan` 的是调试构建，不要用于生产。自行编译见 [开发](../development/README_CN.md)。
+清单中的三个 `-asan` 包是 sanitizer 诊断构建，不要用于生产。自行编译见 [开发](../development/README_CN.md)。
 
 ## 3. 权限与对系统的改动
 
 | 系统项 | TUN 客户端 | 代理客户端 | 服务端 |
 |---|---|---|---|
-| 所需权限 | 管理员 / root（Linux 需 `CAP_NET_ADMIN`） | 桌面一般不需要；移动端走系统 VPN 授权 | 管理员 / root（启动时强制检查） |
+| 所需权限 | 管理员 / root | 独立桌面 `--mode=proxy` 不要求管理员；移动端走系统 VPN 授权 | 管理员 / root（启动时强制检查） |
 | 虚拟网卡 | 创建 | 桌面不创建 | 不创建（启用 IPv6 等功能时视平台而定） |
 | 系统路由 | 添加隧道和分流路由，退出时恢复 | 不修改 | 不修改 |
 | 系统 DNS | 设置为隧道 DNS（`--dns` 或由 `dns.servers` 推导） | 不修改 | 不修改 |

@@ -7,10 +7,8 @@
  *
  * @details
  * Architecture overview:
- * - Each thread maintains its own error state in function-local
- *   `static thread_local` slots (see `ThreadLastErrorCode()` and
- *   `ThreadLastErrorTimestamp()`) so concurrent operations never overwrite each
- *   other's diagnostic state.
+ * - Each thread maintains its own error code in the function-local
+ *   `ThreadLastErrorCode()` slot.
  * - When `SetLastErrorCode` is called, the value is also written atomically into
  *   `last_error_code_snapshot_` so that an observer thread can read the most-recently-
  *   seen error across all threads without acquiring any per-thread lock.
@@ -37,9 +35,8 @@ namespace ppp {
          * @details
          * Storage model:
          * - `ThreadLastErrorCode()`       — function-local static thread_local per-thread error.
-         * - `ThreadLastErrorTimestamp()`  — function-local static thread_local per-thread tick.
          * - Atomic `last_error_code_snapshot_`       — process-wide snapshot, last writer wins.
-         * - Atomic `last_error_timestamp_snapshot_`  — timestamp paired with the snapshot.
+         * - Atomic `last_error_timestamp_snapshot_`  — independently stored last update tick.
          *
          * @note  Copy construction and copy assignment are deleted; obtain the instance
          *        exclusively through `GetDefault()`.
@@ -82,7 +79,7 @@ namespace ppp {
              *
              * @details The implementation:
              *  1. Stores `code` into the calling thread's `ThreadLastErrorCode()` slot.
-             *  2. Captures the current tick into `ThreadLastErrorTimestamp()`.
+             *  2. Captures the current tick once.
              *  3. Atomically updates `last_error_code_snapshot_` and
              *     `last_error_timestamp_snapshot_` (visible to all threads).
              *  4. Iterates `error_handlers_` and calls each handler with the raw int
@@ -152,8 +149,6 @@ namespace ppp {
          private:
             /** @brief Returns the calling thread's function-local static error slot. */
             static ErrorCode&                                                       ThreadLastErrorCode() noexcept;
-            /** @brief Returns the calling thread's function-local static timestamp slot. */
-            static uint64_t&                                                        ThreadLastErrorTimestamp() noexcept;
 
         private:
             /** @brief Linked-list entry for initialization-time error callback registration. */
@@ -174,7 +169,7 @@ namespace ppp {
         private:
             /** @brief Process-wide atomic snapshot of the latest error code (last writer wins). */
             std::atomic<uint32_t>                                                  last_error_code_snapshot_{static_cast<uint32_t>(ErrorCode::Success)};
-            /** @brief Process-wide atomic timestamp paired with `last_error_code_snapshot_`. */
+            /** @brief Process-wide atomic last update tick, independently of the error code. */
             std::atomic<uint64_t>                                                  last_error_timestamp_snapshot_{0};
 
             /** @brief Linked-list of named callbacks; registration is initialization-only. */

@@ -194,6 +194,12 @@ def test_performance_gate() -> None:
     incomplete = evaluate_performance_gate([record("native", 100)], "fail", 1.20)
     assert incomplete["status"] == "fail"
     assert incomplete["failed_pairs"][0]["reason"] == "incomplete_pair"
+    for values in ((100, 130), (130, 100)):
+        records = [record("native", 100), *(record("xtcp", value) for value in values)]
+        for mode, expected in (("warn", "warning"), ("fail", "fail")):
+            duplicate = evaluate_performance_gate(records, mode, 1.20)
+            assert duplicate["status"] == expected
+            assert duplicate["failed_pairs"][0]["reason"] == "duplicate_pair_member"
     lwip_only = evaluate_performance_gate([record("lwip", 100)], "fail", 1.20)
     assert lwip_only["status"] == "fail"
     assert lwip_only["failed_pairs"][0]["reason"] == "incomplete_pair"
@@ -672,11 +678,8 @@ def main() -> None:
     test_cpu_accounting()
     test_cpu_isolation()
     test_qualifier()
+    test_runner_m3_queue_and_direct_spsc_policy()
     print("datapath linux matrix planner and CPU accounting contract: pass")
-
-
-if __name__ == "__main__":
-    main()
 
 
 def test_runner_m3_queue_and_direct_spsc_policy() -> None:
@@ -689,3 +692,7 @@ def test_runner_m3_queue_and_direct_spsc_policy() -> None:
     assert field(lines[0], "xtcp_direct_spsc") == "1"
     default = plan("--stacks", "xtcp", "--tap-gso", "on", "--parallel", "1", "--directions", "dl")
     assert field(default[0], "xtcp_direct_spsc") == "unset"
+
+
+if __name__ == "__main__":
+    main()

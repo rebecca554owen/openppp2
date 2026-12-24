@@ -35,7 +35,7 @@ The policy has separate native and host-integration layers. Both modes load the 
 
 | Platform | `tun` | `proxy-only` |
 |---|---|---|
-| Linux / Windows / macOS | Native policy is built first; supported TUN host integration may project bypass, ordinary routes, peer-prefix routes, and DNS settings to the host. | Native policy is still built and used by the local proxies; desktop uses `TapStub` and installs no host route platform or system DNS mutation. |
+| Linux / Windows / macOS | Native policy is built first; supported TUN host integration may project bypass, ordinary routes, peer-prefix routes, and DNS settings to the host. | Native policy is still built and used by the local proxies; desktop uses `TapUserspace` for virtual-subnet access when available, otherwise `TapStub`; neither installs host routes or system DNS. |
 | Android | Native policy is built, while `VpnService.Builder` installs the configured route, captures IPv6 with `::/0`, and adds tunnel DNS servers. | Native policy is still built; `VpnService.Builder` installs only the VPN interface subnet route, with no IPv6 capture or tunnel DNS. |
 | iOS | Native policy is built, while `PacketTunnelProvider` sets the included route, bypass entries as excluded routes, and `NEDNSSettings` for tunnel DNS. | Native policy is still built; provider sets only the tunnel-subnet included route, without bypass exclusions or tunnel DNS, while control/telemetry host exceptions remain protected. |
 
@@ -602,11 +602,9 @@ Always use the repository macros, never raw compiler symbols:
 
 For maximum efficiency, validate one platform at a time:
 
-1. **Windows**: run `build_windows.bat Release x64` — covers MSVC and vcpkg.
-2. **Linux**: sync to `/root/dd/openppp2` via `rsync`, then `cd build && make -j32` — covers GCC 7.5 / Boost / OpenSSL.
-3. **Android**: open the Android Studio project and build — covers NDK R20B / API 23.
-4. **macOS**: review for `#ifdef` correctness; no compilation environment available here.
-5. **iOS**: run `ios/build-xcframework.sh` and build the Xcode app/Packet Tunnel target on macOS.
+- **Windows / Linux / macOS native build:** use the [development entry](../development/README.md#native-ppp-build-boundary) and the matching platform workflow. Check platform-specific behavior separately.
+- **Android:** use the [native-library and Flutter build](../../android/README.md); CI specifies its NDK and emulator targets.
+- **iOS:** run `ios/build-xcframework.sh` and build the Xcode app/Packet Tunnel target on macOS.
 
 ---
 

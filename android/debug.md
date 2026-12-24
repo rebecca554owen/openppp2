@@ -89,13 +89,12 @@ The Android wrapper also has instrumentation tests under `android/app/src/androi
 
 - `CMakeLists.txt` needs an NDK plus ABI-matched Boost/OpenSSL static libraries.
 - `build.sh` maps `arm64` to `aarch64`/`arm64-v8a` and writes `bin/android/arm64-v8a/libopenppp2.so`.
-- The app can only load a library packaged for the active ABI. Do not assume that the checked-in arm64 library makes an x86/x86_64 emulator runnable.
+- For native libraries, Gradle ABI filters, and the local versus CI XTCP build settings, use the [overview build instructions](README.md#work-on-the-flutter-application); a clean checkout supplies no native .so.
 
-See [the Android overview](README.md) for a safe native-build template. Avoid using local bootstrap/build helpers as general instructions: some recreate project files or contain host-specific paths.
+See [the Android overview](README.md) for a safe native-build template. Avoid using local bootstrap/build helpers as general instructions: some recreate project files or contain host-specific paths. For native, VPN permission, routing or DNS changes, validate connect and disconnect on a real ABI-matched device. Old device logs or error codes are not current acceptance evidence. Record reproducible conditions and results in the change description without credentials, private endpoints, sensitive logs or host-specific paths. Neither an old build nor a successful compile guarantees any device, API level or emulator.
 
 ## Related local documentation
 
 - [Android overview](README.md)
 - [中文技术指南](debug_CN.md)
 - [Bundled rule assets](android/app/src/main/assets/rules/README.md)
-- [Status-bound maintenance note](WORK_STATUS.md)

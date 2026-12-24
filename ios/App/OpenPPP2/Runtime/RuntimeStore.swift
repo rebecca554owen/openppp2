@@ -37,16 +37,11 @@ public final class RuntimeStore: ObservableObject {
 
     @discardableResult
     public func applyUnknown(generation: UInt64, monotonicMs: UInt64) -> Bool {
-        if generation < state.generation ||
-            (generation == state.generation && monotonicMs <= state.monotonicMs) {
-            return false
-        }
-        state = RuntimeSnapshot(
+        return apply(RuntimeSnapshot(
             generation: generation,
             monotonicMs: monotonicMs,
             phase: .unknown,
             p2pState: .unavailable
-        )
-        return true
+        ))
     }
 }

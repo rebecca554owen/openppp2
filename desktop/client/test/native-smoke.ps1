@@ -35,9 +35,12 @@ try {
     if ($check.ExitCode -ne 0) { throw (Get-Content (Join-Path $qaDirectory 'native-smoke-error.log') -Raw) }
     Get-Content (Join-Path $qaDirectory 'native-smoke.log')
 } finally {
-    if ($gui -and !$gui.HasExited) { Stop-Process -Id $gui.Id }
-    $env:OPENPPP2_CLIENT_DATA_DIR = $previousData
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $previousArguments
-    $env:PLAYWRIGHT_MODULE = $previousModule
+    try {
+        if ($gui -and !$gui.HasExited) { Stop-Process -Id $gui.Id }
+    } finally {
+        $env:OPENPPP2_CLIENT_DATA_DIR = $previousData
+        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $previousArguments
+        $env:PLAYWRIGHT_MODULE = $previousModule
+    }
     if ((Get-ProxyFingerprint) -ne $originalProxy) { throw 'Host system proxy changed during isolated QA' }
 }

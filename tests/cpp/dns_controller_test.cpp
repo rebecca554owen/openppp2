@@ -60,6 +60,11 @@ public:
     }
     void Close() noexcept override {}
 
+    boost::asio::ip::address RewriteFakeIpAddress(
+        const boost::asio::ip::address& address) const noexcept override {
+        return address == rewrite_from ? rewrite_to : address;
+    }
+
     std::shared_ptr<const ppp::app::client::routing::HumanRoutingRules>
     GetHumanRoutingRules() const noexcept override {
         return human_rules;
@@ -81,6 +86,8 @@ public:
     }
 
     std::shared_ptr<const ppp::app::client::routing::HumanRoutingRules> human_rules;
+    boost::asio::ip::address rewrite_from;
+    boost::asio::ip::address rewrite_to;
 
 private:
     std::shared_ptr<ResolverCallbackState> state_;
@@ -132,12 +139,18 @@ BOOST_AUTO_TEST_CASE(close_stops_session_and_timers_and_rejects_new_sessions) {
     BOOST_TEST(controller.OpenSession(std::make_shared<FakeTransport>()) == nullptr);
 }
 
-BOOST_AUTO_TEST_CASE(fake_ip_rewrite_is_owned_by_controller) {
+BOOST_AUTO_TEST_CASE(fake_ip_rewrite_delegates_to_policy_and_preserves_unmapped_addresses) {
     auto timers = std::make_shared<FakeTimers>();
-    dns::DnsController controller(std::make_unique<FakePolicy>(), timers);
+    auto policy = std::make_unique<FakePolicy>();
     const auto ipv4 = boost::asio::ip::make_address("10.0.0.7");
     const auto ipv6 = boost::asio::ip::make_address("2001:db8::7");
-    BOOST_TEST(controller.RewriteFakeIpAddress(ipv4) == ipv4);
+    const auto other_ipv4 = boost::asio::ip::make_address("10.0.0.8");
+    const auto mapped = boost::asio::ip::make_address("203.0.113.7");
+    policy->rewrite_from = ipv4;
+    policy->rewrite_to = mapped;
+    dns::DnsController controller(std::move(policy), timers);
+    BOOST_TEST(controller.RewriteFakeIpAddress(ipv4) == mapped);
+    BOOST_TEST(controller.RewriteFakeIpAddress(other_ipv4) == other_ipv4);
     BOOST_TEST(controller.RewriteFakeIpAddress(ipv6) == ipv6);
 }
 

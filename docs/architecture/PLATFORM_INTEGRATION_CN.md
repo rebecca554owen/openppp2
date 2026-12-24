@@ -34,7 +34,7 @@ iOS 警告并保留 Boost；其他平台需 `COROCC_FORCE`。手工 MSBuild 工�
 
 | 平台 | `tun` | `proxy-only` |
 |------|------|--------------|
-| Linux / Windows / macOS | 先构建 native policy；支持的 TUN 宿主接入层可把 bypass、普通路由、peer 前缀路由和 DNS 设置投影到宿主机。 | 仍构建并由本地代理使用 native policy；桌面使用 `TapStub`，不安装宿主路由平台或系统 DNS 变更。 |
+| Linux / Windows / macOS | 先构建 native policy；支持的 TUN 宿主接入层可把 bypass、普通路由、peer 前缀路由和 DNS 设置投影到宿主机。 | 仍构建并由本地代理使用 native policy；桌面在可用的虚拟子网接入路径使用 `TapUserspace`，否则使用 `TapStub`；均不安装宿主路由或变更系统 DNS。 |
 | Android | 先构建 native policy，同时由 `VpnService.Builder` 添加配置路由、用 `::/0` 捕获 IPv6，并添加隧道 DNS。 | 仍构建 native policy；`VpnService.Builder` 只安装 VPN 接口子网路由，不捕获 IPv6，也不添加隧道 DNS。 |
 | iOS | 先构建 native policy，同时 `PacketTunnelProvider` 设置 included route、把 bypass 转为 excluded routes，并通过 `NEDNSSettings` 设置隧道 DNS。 | 仍构建 native policy；provider 只设置隧道子网 included route，不设置 bypass 排除路由或隧道 DNS，但仍保留控制/遥测主机例外路由。 |
 
@@ -82,12 +82,12 @@ flowchart TD
 
 ## 3. 构建阶段拆分
 
-根 `CMakeLists.txt` 按当前目标平台选择源文件集：
+根 `CMakeLists.txt` 选择桌面平台源文件集；Android 和 iOS 有各自的构建入口：
 
 | 平台 | 源文件目录 | 构建方式 |
 |------|-----------|----------|
 | Windows | `windows/` | `build_windows.bat` + CMake + Ninja + vcpkg |
-| Linux | `linux/` | CMake + Make / Ninja，三方库在 `/root/dev` |
+| Linux | `linux/` | CMake + Make / Ninja，三方依赖布局见[开发入口](../development/README_CN.md) |
 | macOS | `darwin/` | CMake + Make（需 `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`） |
 | Android | `android/` + `linux/` | NDK CMake，独立 `CMakeLists.txt` |
 | iOS | `ios/` + 共享 `ppp/` | `ios/build-xcframework.sh` + Xcode Packet Tunnel target |
@@ -97,12 +97,12 @@ graph LR
     ROOT["根 CMakeLists.txt"] --> W["windows/\n_WIN32 宏"]
     ROOT --> L["linux/\n_LINUX 宏"]
     ROOT --> D["darwin/\n_MACOS 宏"]
-    ROOT --> A["android/\n_ANDROID 宏\n+ linux/ 共享"]
+    ANDROID["android/CMakeLists.txt"] --> A["android/\n_ANDROID 宏\n+ linux/ 共享"]
     W --> EXE["ppp.exe"]
     L --> BIN["bin/ppp"]
     D --> BIN2["bin/ppp (macOS)"]
     A --> SO["libopenppp2.so"]
-    ROOT --> I["ios/\n_IPHONE 宏"]
+    IOS["ios/CMakeLists.txt"] --> I["ios/\n_IPHONE 宏"]
     I --> XC["OpenPPP2.xcframework"]
 ```
 
@@ -635,11 +635,9 @@ graph TD
 
 按平台分别验证，避免把宿主平台行为误当作共享核心行为：
 
-1. **Windows**：运行 `build_windows.bat Release x64`。
-2. **Linux**：在 Linux 构建目录执行 CMake + Make/Ninja。
-3. **Android**：使用 Android Studio 构建，覆盖 NDK R20B / API 23。
-4. **macOS**：在 macOS 上构建并检查 `PF_ROUTE`、utun 与 DNS 行为。
-5. **iOS**：在 macOS 上运行 `ios/build-xcframework.sh`，再构建 Xcode App / Packet Tunnel target。
+- **Windows / Linux / macOS 原生构建：** 见[开发入口](../development/README_CN.md)及对应平台工作流，另检查各平台行为（macOS 的 `PF_ROUTE`、utun 和 DNS）。
+- **Android：** 见[原生库与 Flutter 构建](../../android/README_CN.md)；CI 指定 NDK 和模拟器目标。
+- **iOS：** 在 macOS 上运行 `ios/build-xcframework.sh`，再构建 Xcode App / Packet Tunnel target。
 
 ---
 

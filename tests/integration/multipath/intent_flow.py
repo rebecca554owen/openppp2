@@ -1,6 +1,5 @@
 """Small TCP workloads for the VMUX intent acceptance fixture."""
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import socket
@@ -10,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 
-from payload import SOCKS_PORT, connect as connect_via_socks, exact, socks_handshake
+from payload import SOCKS_PORT, connect as connect_via_socks, exact, socks_handshake, run_workers
 
 
 CHUNK = 32768
@@ -20,29 +19,6 @@ METADATA_RESPONSE = (f"HTTP/1.1 200 OK\r\nContent-Length: {len(METADATA)}\r\n\r\
                      + METADATA)
 METADATA_REQUEST = b"GET /metadata HTTP/1.1\r\nHost: intent.test\r\n\r\n"
 CONTENT_REQUEST = b"GET /content HTTP/1.1\r\nHost: intent.test\r\n\r\n"
-
-
-def run_workers(items, work):
-    """Run stream workers and unblock siblings when one worker fails."""
-    pool = ThreadPoolExecutor(max_workers=len(items))
-    futures = {pool.submit(work, item): index for index, item in enumerate(items)}
-    results = [None] * len(items)
-    try:
-        for future in as_completed(futures):
-            results[futures[future]] = future.result()
-    except BaseException:
-        for _, stream in items:
-            try:
-                stream.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-            stream.close()
-        for future in futures:
-            future.cancel()
-        pool.shutdown(wait=False, cancel_futures=True)
-        raise
-    pool.shutdown(wait=True)
-    return results
 
 
 def connect(target_ip: str, target_port: int) -> socket.socket:

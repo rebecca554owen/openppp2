@@ -9,7 +9,7 @@
 > **Archive notice:** This page is historical context only and must not be used as current installation, configuration, or runtime guidance.
 
 
-> Status: Approved
+> Status: Archived (approved design record)
 > Type: Design
 > Owner: Client networking
 > Created: 2026-07-14

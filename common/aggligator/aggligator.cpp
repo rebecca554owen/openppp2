@@ -1544,8 +1544,7 @@ namespace aggligator
                 {
                     if (connection->sending_ && connections_num_ > 1)       // If write started, move connection to end for round-robin
                     {
-                        connections_.erase(tail);
-                        connections_.emplace_back(connection);
+                        connections_.splice(connections_.end(), connections_, tail);
                     }
 
                     return true;

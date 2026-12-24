@@ -128,7 +128,7 @@ namespace ppp
         {
             {
                 SynchronizedObjectScope scope(_lifecycle);
-                if (!_thread.joinable())
+                if (_joining || !_thread.joinable())
                 {
                     return false;
                 }

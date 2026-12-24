@@ -27,7 +27,8 @@ object PppLog {
     }
 
     fun write(context: Context, message: String) {
-        val line = "${formatter.format(Date())} $message\n"
+        val timestamp = synchronized(formatter) { formatter.format(Date()) }
+        val line = "$timestamp $message\n"
         Log.e(TAG, message)
         File(context.filesDir, FILE_NAME).appendText(line)
     }

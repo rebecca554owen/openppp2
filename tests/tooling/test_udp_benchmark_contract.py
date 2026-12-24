@@ -153,6 +153,22 @@ class UdpBenchmarkContractTests(unittest.TestCase):
         self.assertNotEqual(0, micro_mismatch.returncode)
         self.assertNotEqual(0, e2e_mismatch.returncode)
 
+    def test_fixed_host_bundle_rejects_failed_benchmark_repetition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            micro, e2e, git_sha = self._write_udp_bundle(Path(directory))
+            path = micro / "bm_endpoint_serialize.json"
+            document = json.loads(path.read_text(encoding="utf-8"))
+            document["benchmarks"].append({
+                "name": "BM_EndpointRoundTrip/ipv4",
+                "run_type": "iteration",
+                "error_occurred": True,
+                "error_message": "ordinary synthetic roundtrip failure",
+            })
+            path.write_text(json.dumps(document), encoding="utf-8")
+            result = self._validate_udp_bundle(micro, e2e, git_sha)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("failed benchmark result", result.stderr)
+
     def test_fixed_host_bundle_rejects_frozen_config_drift(self):
         with tempfile.TemporaryDirectory() as directory:
             micro, e2e, git_sha = self._write_udp_bundle(Path(directory))

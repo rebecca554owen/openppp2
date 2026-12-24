@@ -5,7 +5,7 @@
   import { redactText } from '../security.js'
   import { connectionControls, runConnectionAction } from '../connectionControls.js'
   import { pendingReconnect, sessionKey } from '../pendingReconnect.js'
-  import { deriveTunnelSummary } from '../monitorData.js'
+  import { deriveTunnelSummary, isKnownGrade, gradeLabel } from '../monitorData.js'
 
   export let state
   export let runtime
@@ -102,23 +102,6 @@
 
   function display(value) {
     return value === undefined || value === null || value === '' ? '—' : String(value)
-  }
-
-  function isKnownGrade(grade) {
-    return !!grade && grade !== 'Unknown' && grade !== '—'
-  }
-
-  function gradeLabel(grade, translate) {
-    if (!isKnownGrade(grade)) return ''
-    return ({
-      Excellent: translate('Excellent', '极好'),
-      Outstanding: translate('Outstanding', '优秀'),
-      Good: translate('Good', '良好'),
-      Average: translate('Average', '一般'),
-      Poor: translate('Poor', '很差'),
-      Terrible: translate('Terrible', '极差'),
-      Unusable: translate('Unusable', '不可用'),
-    })[grade] || grade
   }
 
   function resolveQuality(sample) {

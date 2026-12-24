@@ -39,4 +39,4 @@ python tools/docs_site.py build
 
 [文档工作流](../../.github/workflows/docs.yml) 在文档 PR 中执行治理检查、构建工具测试和双语构建；PR 不会部署。符合路径过滤的 `main` 推送，或在 `main` 上手动运行，会上传官方 Pages artifact 并通过 `github-pages` 环境部署。首次部署前，在 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**。也可设置仓库 secret `PAGES_SETUP_TOKEN`，授予 Pages 写权限（GitHub App 令牌还需要 administration 写权限），工作流将通过 `actions/configure-pages` 自动启用 Pages。默认 `GITHUB_TOKEN` 可部署已启用站点，无法首次启用（[官方 action 参数](https://github.com/actions/configure-pages/blob/v5/action.yml)）。完成启用后可移除不再需要的设置令牌。
 
-合并前请预览配对和未配对页面，在深层页面切换语言，搜索中英文词语，检查 Mermaid 和代码复制，并以移动端宽度检查导航。文档构建无需原生核心、Guardian 或移动应用的构建依赖。
+合并前请预览配对页面（如有未配对页面，也请预览）；即使当前公开页面全部配对，既有构建工具测试仍覆盖语言缺失回退。在深层页面切换语言，搜索中英文词语，检查 Mermaid 和代码复制，并以移动端宽度检查导航。文档构建无需原生核心、Guardian 或移动应用的构建依赖。

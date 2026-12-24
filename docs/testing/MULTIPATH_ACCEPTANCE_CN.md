@@ -8,6 +8,8 @@
 
 依据：`docs/design/MULTIPATH_DESIGN_CN.md`。功能默认关闭，完成本表前不视为生产可用。单元测试、模拟传输和真实端到端测试分别记录，不能互相替代。
 
+三路径 #156 的 36 秒、100/200/300 Mbps、双向各六流逐路径同秒达标属于单独的有界性能门槛；命令与原始计数、完整性及判读规则见 [实际 fixture 的严格三路径入口](../../tests/integration/multipath/README.md#strict-three-path-performance)。以下旧拓扑、单向或短时局部记录不能代替该验收，三路径通过也不替代本页的完整故障、平台和生产验收。
+
 ## VMUX 交付速率估计器
 
 进程启动前设置 `OPENPPP2_VMUX_PATH_ESTIMATOR=ewma|bbr|kcc` 可选择算法，未设置时默认使用 `kcc`；显式未知值仍回落到 EWMA。设置仅影响本地 VMUX 估计，旧配置和协议使用同一协商入口。Adaptive 排程与运行快照共用逐承载估计结果，在 ACK 采样有效时按估计容量排程。运行快照分别报告最近的交付样本速率和估计容量。

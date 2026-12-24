@@ -2,7 +2,7 @@
 
 > Status: Current
 > Type: Reference
-> Last verified: local workspace, 2026-10-07
+> Last verified: 9b8341ca（目录来源及数值语义）
 > Parent index: [参考索引](README_CN.md)
 > English: [English version](ERROR_CODES.md)
 > Related: [错误处理 API](ERROR_HANDLING_API_CN.md) · [诊断错误系统](DIAGNOSTICS_ERROR_SYSTEM_CN.md)
@@ -23,15 +23,7 @@ X(Name, "human-readable message", ErrorSeverity::kError)
 
 ## 当前目录
 
-按 2026-10-07 核对的本地工作区源码，目录共有 **632** 项。策略运行时改动计划纳入 v2.1.7，v2.1.6 不含；v2.1.7 是否已成功发布尚未确认，因此该计数不代表这两个版本。
-
-| 严重级别 | 项数 |
-|---|---:|
-| `kInfo` | 9 |
-| `kWarning` | 64 |
-| `kError` | 534 |
-| `kFatal` | 25 |
-| **总计** | **632** |
+查阅[对应源码修订的目录](../../ppp/diagnostics/ErrorCodes.def)；项数和严重级别分布由源码派生，不另维护版本或发行计数表。
 
 `ErrorSeverity::kWarn` 是声明的枚举成员，`ErrorSeverity::kWarning` 是它的别名；
 X-macro 目录使用后者的拼写。当前目录没有使用 `kTrace` 或 `kDebug` 的条目。
@@ -39,7 +31,7 @@ X-macro 目录使用后者的拼写。当前目录没有使用 `kTrace` 或 `kDe
 ## 数值与校验
 
 `ErrorCode` 是按定义顺序生成的 `uint32_t` 枚举。
-按本地工作区修订，`kErrorCodeCount` 为 632，`kErrorCodeMax` 是其排他上界。应优先
+`kErrorCodeCount` 由目录生成，`kErrorCodeMax` 与计数相等，是排他上界。应优先
 使用具名枚举值；接收原始整数时，先用 `IsValidErrorCodeValue(int)` 校验，再转换为
 `ErrorCode`。
 
@@ -54,7 +46,7 @@ X-macro 目录使用后者的拼写。当前目录没有使用 `kTrace` 或 `kDe
 
 ## 工作区新增策略枚举
 
-当前本地 `ErrorCodes.def` 新增以下三项：
+`ErrorCodes.def` 中与策略和代理有关的具名条目包括：
 
 | Code | 严重级别 | 含义 |
 |---|---|---|
@@ -76,8 +68,8 @@ X-macro 目录使用后者的拼写。当前目录没有使用 `kTrace` 或 `kDe
 ## 目录维护
 
 错误码目录发生变化时，应把 `ErrorCodes.def` 作为唯一事实来源，并重新核对生成的
-枚举/描述符行为和严重级别分布。保持本文与英文对应页和源码一致，不要保留会过时的
-局部错误码表。
+枚举/描述符行为和严重级别分布。保持本文与英文对应页和源码一致，不在正文重复
+派生计数。
 
 ## 源码参考
 

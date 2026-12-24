@@ -170,6 +170,9 @@ namespace ppp {
 
                 if (value > 0) {
                     std::shared_ptr<Byte> array = this->NewBuffer(value);
+                    if (NULLPTR == array) {
+                        return false;
+                    }
                     if (this->_length > 0) {
                         memcpy(array.get(), this->_buffer.get(), this->_length);
                     }

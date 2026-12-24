@@ -7,7 +7,7 @@
 > **Purpose:** Have the server assign IPv6 to clients and carry their IPv6 traffic.
 > **Audience:** Operators deploying the server.
 > **Parent index:** [Guides](README.md) · **Chinese:** [IPv6](IPV6_CN.md)
-> **Prerequisite:** A Linux server running with root or `CAP_NET_ADMIN`, `/dev/net/tun`, and either `ip6tables` for `nat66` or a routed global prefix for `gua`.
+> **Prerequisite:** A Linux server running as root, `/dev/net/tun`, and either `ip6tables` for `nat66` or a routed global prefix for `gua`.
 > **Not covered:** IPv6 server operation on Windows, macOS, or Android, or mobile VPN-framework internals.
 > **Next reference:** [Platforms](PLATFORMS.md) for platform limits and [Deployment](../operations/DEPLOYMENT.md) for host setup.
 
@@ -56,7 +56,7 @@ Neither mode guarantees Internet reachability; that depends on host routing, ups
 
 Other names (`enabled`, `prefix`, `uplink`, `lease_duration`, …) are not read.
 
-The server needs root (or `CAP_NET_ADMIN`) and a usable `/dev/net/tun`. At startup it creates a dedicated transit adapter and adds one `/128` route per online client.
+The native server needs root and a usable `/dev/net/tun`; see [platform privileges](PLATFORMS.md). At startup it creates a dedicated transit adapter and adds one `/128` route per online client.
 
 ## 4. How addresses are assigned
 

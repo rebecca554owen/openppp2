@@ -246,23 +246,16 @@ namespace ppp
                     return false;
                 }
 
-                ppp::vector<int> prefixes;
                 auto& entries = tail->second;
-                for (auto&& route : entries)
+                auto first_removed = std::remove_if(entries.begin(), entries.end(),
+                    [gw](const RouteEntry& route) noexcept { return route.NextHop == gw; });
+                if (first_removed != entries.end())
                 {
-                    if (route.NextHop == gw)
+                    entries.erase(first_removed, entries.end());
+                    if (entries.empty())
                     {
-                        prefixes.emplace_back(route.Prefix);
+                        routes.erase(tail);
                     }
-                }
-
-                for (int prefix : prefixes)
-                {
-                    DeleteRoute(ip, prefix, gw);
-                }
-
-                if (0 < prefixes.size())
-                {
                     return true;
                 }
 

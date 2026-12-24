@@ -8,7 +8,7 @@
 
 > **Archive notice:** This page is historical context only and must not be used as current installation, configuration, or runtime guidance.
 
-> Status: In progress
+> Status: Archived (historical in-progress plan)
 > Type: Plan
 > Last verified: 5bcccce
 

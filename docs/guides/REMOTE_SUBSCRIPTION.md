@@ -61,7 +61,7 @@ Clients also accept some extra forms (such as a full `config` inside a node), bu
 | Aspect | Behavior |
 |---|---|
 | Accepted links | Android / iOS accept HTTPS only (HTTP on loopback is for development) and limit redirects; the experimental desktop client accepts both HTTP and HTTPS. |
-| Updates | Android / iOS update profiles by subscription URL + node `id`; the desktop client has its own cache logic. Handling of removed nodes is not guaranteed to match across clients. |
+| Updates | Android / iOS update profiles by subscription URL + node `id`; Slint and Tauri share the desktop core subscription/cache path. Handling of removed nodes is not guaranteed to match across clients. |
 | Caching | The manager returns `ETag` and `Cache-Control: private, max-age=60` and honors `If-None-Match`; current clients do not send conditional requests and download the full document on each refresh. |
 
 ## 4. Publishing and security

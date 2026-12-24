@@ -121,11 +121,13 @@ function subscribe(path, onMessage, onStateChange) {
   source.onopen = () => onStateChange?.(true)
   source.onerror = () => onStateChange?.(false)
   source.onmessage = (event) => {
+    let message
     try {
-      onMessage(JSON.parse(event.data))
+      message = JSON.parse(event.data)
     } catch {
-      onMessage(event.data)
+      message = event.data
     }
+    onMessage(message)
   }
 
   return () => source.close()

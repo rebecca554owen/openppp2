@@ -1,6 +1,6 @@
 # DNS 与分流策略 P2：执行路径接入
 
-> Status: Implemented; offline acceptance complete, Linux live acceptance partial; v2.1.7 pending
+> Status: Implemented; offline acceptance complete, Linux live acceptance partial; v2.1.7 pending (2026-10-07 phase record, not current release or acceptance status)
 > Type: Design
 > Last verified: 2026-10-07
 > Parent index: [设计文档](README.md)

@@ -42,6 +42,9 @@ namespace ppp {
 
                     /** @brief Remove, dispose, and return the static-echo port for key, or null. */
                     VirtualEthernetDatagramPortStaticPtr ReleaseDatagramPort(uint64_t key) noexcept;
+                    // Finalization removes only its own published port, without posting another Dispose.
+                    VirtualEthernetDatagramPortStaticPtr ReleaseDatagramPort(uint64_t key,
+                        const VirtualEthernetDatagramPortStatic* expected) noexcept;
 
                     /** @brief NAT-timeout sweep: collect aging ports under the lock, dispose them outside it. */
                     void Tick(UInt64 now) noexcept;

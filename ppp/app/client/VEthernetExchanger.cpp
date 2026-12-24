@@ -5750,7 +5750,7 @@ namespace ppp {
                                     exchanger->frp_registry_->Remove(
                                         self->ProtocolIsNetworkV4(),
                                         self->ProtocolIsTcpNetwork(),
-                                        self->GetRemotePort());
+                                        self->GetRemotePort(), self);
                                 };
 
                                 if (NULLPTR != context) {

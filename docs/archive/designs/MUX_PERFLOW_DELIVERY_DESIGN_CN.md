@@ -8,7 +8,7 @@
 
 > **归档提示：**本文档仅用于追溯，不得作为当前安装、配置或运行依据。
 
-> Status: Implemented
+> Status: Archived (first implementation record)
 > Type: Design
 > Last verified: 2566750
 
@@ -170,4 +170,4 @@ benchmark artifacts 与 compatibility results 并满足该参考，才允许讨�
 - `ppp/app/server/VirtualEthernetExchanger.cpp` / `ppp/app/client/VEthernetExchanger.cpp`：协商 `agreed` 并 `set_ordering_mode`。
 - `ppp/configurations/AppConfiguration.h` / `.cpp`：`mux.mode` / `mux.flow.reorder.*`。
 
-详见 spec：`.kiro/specs/mux-perflow-delivery/{design,requirements,tasks}.md`。
+历史 spec：`.kiro/specs/mux-perflow-delivery/{design,requirements,tasks}.md`（当前固定源码树未跟踪该目录）；当下验证口径仍以[现行 VMUX 验证参考](../../reference/VMUX_VALIDATION_CN.md)为准，本文初版约束和历史结果不能替代它。

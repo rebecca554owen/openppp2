@@ -58,7 +58,7 @@ BOOST_AUTO_TEST_CASE(should_skip_reverse_and_local_names) {
 BOOST_AUTO_TEST_CASE(build_a_record_response) {
     const ppp::vector<ppp::Byte> response = client_dns::DnsFakeIpResponse::BuildARecordResponse(
         kExampleQuery, static_cast<int>(sizeof(kExampleQuery)), 0xC6120005u);
-    BOOST_TEST(!response.empty());
+    BOOST_REQUIRE(response.size() >= 4u);
     BOOST_TEST((response[2] & 0x80) != 0);
     BOOST_TEST(response[response.size() - 4] == 0xC6);
     BOOST_TEST(response[response.size() - 3] == 0x12);

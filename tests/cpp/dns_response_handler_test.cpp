@@ -60,26 +60,7 @@ BOOST_AUTO_TEST_CASE(inject_success_skips_tunnel_fallback) {
     bool tunnel_called = false;
     int tunnel_bytes = 0;
 
-    client_dns::DnsResponseHandlerPorts ports;
-    ports.datagram_output =
-        [&inject_called](const boost::asio::ip::udp::endpoint&,
-            const boost::asio::ip::udp::endpoint&,
-            const std::shared_ptr<ppp::Byte>&,
-            void*,
-            int,
-            bool) noexcept {
-            inject_called = true;
-            return true;
-        };
-    ports.tunnel_send =
-        [&tunnel_called, &tunnel_bytes](const boost::asio::ip::udp::endpoint&,
-            const boost::asio::ip::udp::endpoint&,
-            const void*,
-            int packet_size) noexcept {
-            tunnel_called = true;
-            tunnel_bytes = packet_size;
-            return true;
-        };
+    auto ports = MakePorts(true, inject_called, tunnel_called, tunnel_bytes);
 
     const auto source = MakeEndpoint("10.0.0.2", 5353);
     const auto dest = MakeEndpoint("10.0.0.1", 53);

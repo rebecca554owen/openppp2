@@ -224,6 +224,7 @@ jobs:
           mkdir -p build/coverage
           go test ./... -coverprofile=build/coverage/go.out -covermode=atomic
           go tool cover -func=build/coverage/go.out | tee build/coverage/go-summary.txt
+          test -s build/coverage/go-summary.txt
       - name: Vet and test the manager backend
         working-directory: go
         run: |
@@ -233,7 +234,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: coverage-go
-          path: go/build/coverage/go-summary.txt
+          path: go/guardian/build/coverage/go-summary.txt
+          if-no-files-found: error
           retention-days: 7
 
   desktop-rust:

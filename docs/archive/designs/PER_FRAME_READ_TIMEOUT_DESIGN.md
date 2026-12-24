@@ -132,8 +132,9 @@ struct {
 } frame_read;
 ```
 
-Default value: `0` (disabled) until validated.  Operators can enable it
-via `appsettings.json`:
+Proposed default: `0` pending validation. The following is a historical design
+example, not an available configuration field in the current source. Use the
+[current transport reference](../../reference/configuration/transport.md) for supported fields.
 
 ```json
 {

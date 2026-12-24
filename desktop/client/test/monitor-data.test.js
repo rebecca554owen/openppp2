@@ -12,11 +12,23 @@ import {
   deriveTunnelSummary,
   filterConnections,
   formatRateMBps,
+  gradeLabel,
+  isKnownGrade,
   MOCK_TUNNEL_FALLBACK,
   stepMonitorState,
 } from '../src/lib/monitorData.js'
-import { createMonitorReadable, createMonitorStore } from '../src/lib/monitorStore.js'
+import { createMonitorStore } from '../src/lib/monitorStore.js'
 import { createEmptyClientState } from '../src/lib/runtime/model.js'
+
+test('quality labels keep unknown and translated grades distinct', () => {
+  const translate = (en, zh) => zh
+  for (const grade of [null, undefined, '', 'Unknown', '—']) {
+    assert.equal(isKnownGrade(grade), false)
+    assert.equal(gradeLabel(grade, translate), '')
+  }
+  assert.equal(gradeLabel('Good', translate), '良好')
+  assert.equal(gradeLabel('Custom grade', translate), 'Custom grade')
+})
 
 const MIB = 1024 ** 2
 const GIB = 1024 ** 3
@@ -261,7 +273,7 @@ test('demo store exposes readable snapshots and refreshes through its timer', ()
     clearInterval: () => { cleared += 1 },
   })
   const snapshots = []
-  const unsubscribe = createMonitorReadable(store).subscribe((value) => snapshots.push(value))
+  const unsubscribe = store.subscribe((value) => snapshots.push(value))
   assert.equal(snapshots[0].kind, 'demo')
   assert.equal(snapshots[0].source, 'mock')
   assert.equal(snapshots[0].connections.length, 16)

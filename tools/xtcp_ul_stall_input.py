@@ -50,14 +50,7 @@ def finite_number(value, name, positive=False):
     """Return a finite int/float, requiring >0 when *positive* is true."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise EvidenceError(f"{name} must be a finite number")
-    if isinstance(value, int):
-        if positive:
-            if value <= 0:
-                raise EvidenceError(f"{name} must be > 0")
-        elif value < 0:
-            raise EvidenceError(f"{name} must be >= 0")
-        return value
-    if not math.isfinite(value):
+    if not isinstance(value, int) and not math.isfinite(value):
         raise EvidenceError(f"{name} must be a finite number")
     if positive:
         if value <= 0:
@@ -69,9 +62,7 @@ def finite_number(value, name, positive=False):
 
 def integer(value, name):
     """Return a non-negative integer, rejecting bools and float-like ints."""
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise EvidenceError(f"{name} must be a non-negative integer")
-    if value < 0:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise EvidenceError(f"{name} must be a non-negative integer")
     return value
 

@@ -157,12 +157,7 @@ namespace ppp {
              *         have been recorded (optimistic default).
              */
             double GetQualityPercent() const noexcept {
-                uint64_t total = GetTotalCount();
-                if (0 == total) {
-                    return 100.0;
-                }
-                uint64_t ok = GetSuccessCount();
-                return (static_cast<double>(ok) / static_cast<double>(total)) * 100.0;
+                return GetSnapshot().quality_percent;
             }
 
             /**

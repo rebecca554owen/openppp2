@@ -69,7 +69,7 @@ Rate limit; `0` = unlimited; negatives become 0.
 
 **Type:** bool · **If omitted:** `false`
 
-Same as `--mode=proxy`: local HTTP / SOCKS proxies only, no host route or DNS takeover.
+Selects proxy-only runtime behavior (local HTTP / SOCKS proxies without desktop host route or DNS takeover), not a different process role. See [the two activation methods](../../guides/PROXY_MODE.md) for privilege and preflight differences.
 
 ### `http-proxy.bind` / `http-proxy.port`
 

@@ -227,17 +227,7 @@ final class ProfileStore {
     func importBundle(_ bundle: ProfileExportBundle, mode: ProfileImportMode) throws -> ProfileImportResult {
         try ProfileImportExportCodec.validate(bundle)
 
-        var list = bundle.profiles
-        var nextActiveId = defaults.string(forKey: activeIdKey)
-
-        if mode == .replace && list.isEmpty {
-            let fallback = Self.defaultProfile()
-            list = [fallback]
-            nextActiveId = fallback.id
-            save(list)
-            defaults.set(fallback.id, forKey: activeIdKey)
-            return ProfileImportResult(importedCount: 0, updatedCount: 0, addedCount: 0)
-        }
+        let nextActiveId = defaults.string(forKey: activeIdKey)
 
         let profileOnlyBundle = ProfileExportBundle(
             exportedAtMs: bundle.exportedAtMs,

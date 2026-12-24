@@ -170,7 +170,7 @@ namespace ppp {
             };
 
             /** @brief Returns the process-wide PMTU cache used by virtual ethernet packet paths. */
-            static inline VirtualEthernetPathMtuCache& GetVirtualEthernetPathMtuCache() noexcept {
+            inline VirtualEthernetPathMtuCache& GetVirtualEthernetPathMtuCache() noexcept {
                 static VirtualEthernetPathMtuCache cache;
                 return cache;
             }
@@ -352,7 +352,7 @@ namespace ppp {
             };
 
             /** @brief Returns the process-wide IPv6 PMTU cache used by virtual ethernet packet paths. */
-            static inline VirtualEthernetIPv6PathMtuCache& GetVirtualEthernetIPv6PathMtuCache() noexcept {
+            inline VirtualEthernetIPv6PathMtuCache& GetVirtualEthernetIPv6PathMtuCache() noexcept {
                 static VirtualEthernetIPv6PathMtuCache cache;
                 return cache;
             }

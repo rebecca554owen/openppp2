@@ -2,7 +2,7 @@
 
 在公网服务器启动 OPENPPP2，花 3 分钟让本机的第一条 HTTPS 请求经它访问互联网。
 
-已有订阅链接可直接[导入远程订阅](../guides/REMOTE_SUBSCRIPTION_CN.md)。已有客户端配置可跳到[第 3 步](#start)并选择「客户端」，Windows 用户也可用[桌面客户端](DESKTOP_CLIENT_CN.md)从源码运行图形界面。
+已有订阅链接可直接[导入远程订阅](../guides/REMOTE_SUBSCRIPTION_CN.md)。已有客户端配置可跳到[第 3 步](#start)并选择「客户端」，Windows x64 用户可参阅 [Slint 便携包与回滚说明](../operations/releases/v2.1.10.4.md)；[Tauri 备用端源码运行指南](DESKTOP_CLIENT_CN.md)仍保留。
 本例使用普通用户权限，只让指定应用走隧道。要给浏览器设置代理，见[仅开本地代理模式](../guides/PROXY_MODE_CN.md)。
 
 !!! note "开始前准备"

@@ -1,11 +1,11 @@
-# OpenPPP2 v2.1.10.2 / v2.1.10.3
+# OpenPPP2 release notes
 
-> Status: Release preparation
+> Status: Release history
 > Type: Release notes
 > Last verified: 2026-12-06
 > Parent index: [Operations](README.md) · Chinese: [发行说明](RELEASE_NOTES_CN.md)
 
-These notes cover the `v2.1.10.2` baseline (`CMakeLists.txt` and `ppp/stdafx.h` currently report `2.1.10.2`), the `v2.1.10.3` tag (`cc1252eb`), and subsequent changes merged on `main`. The GitHub release workflow (`.github/workflows/release.yml`) and GitHub Releases remain the authority for exact published tags, required CI runs, packaged assets, checksums, and publication status—do not assume unpublished release assets exist for un-tagged `main` commits.
+See the [reviewed v2.1.10.4 notes](releases/v2.1.10.4.md) for the Windows x64 download and rollback path. The record below covers the earlier `v2.1.10.2` baseline, the `v2.1.10.3` tag (`cc1252eb`), and subsequent changes described here. The GitHub release workflow (`.github/workflows/release.yml`) and GitHub Releases remain the authority for exact published tags, required CI runs, packaged assets, checksums, and publication status—do not assume unpublished release assets exist for un-tagged `main` commits.
 
 ## Patch update
 
@@ -56,8 +56,8 @@ controlled evaluation.
 - Linux packaging is split into compatibility, modern, TC, io_uring, and SIMD
   profiles where supported by the build matrix.
 - Android build and lifecycle code was refreshed; the Android package version is
-  `2.1.10+10`. The Android surface remains experimental and the checked-in
-  native library is not a universal device-release guarantee.
+  `2.1.10+10`. The Android surface remains experimental and a packaged
+  native library is not a universal device-release guarantee. See the [Android build overview](../../android/README.md) for native-library inputs.
 - Guardian lifecycle handling and the bilingual documentation/navigation set
   were consolidated.
 - The Tauri/Svelte desktop client gained broader connection, routing, runtime

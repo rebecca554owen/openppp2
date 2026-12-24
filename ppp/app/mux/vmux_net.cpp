@@ -1334,17 +1334,6 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         }
     }
 
-    void vmux_net::fail_pending_tx_completions() noexcept {
-        tx_completion_list completions;
-        {
-            std::lock_guard<std::mutex> scope(tx_completion_mutex_);
-            completions.assign(pending_tx_completions_.begin(), pending_tx_completions_.end());
-            pending_tx_completions_.clear();
-            pending_payload_tx_completions_.clear();
-        }
-        finish_tx_completions(completions, false);
-    }
-
     bool vmux_net::begin_close() noexcept {
         tx_completion_list completions;
         {

@@ -1,6 +1,9 @@
 #include <ppp/net/asio/VdnsRequestCompletion.h>
 
 #include <atomic>
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <cassert>
 #include <condition_variable>
 #include <functional>

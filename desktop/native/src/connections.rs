@@ -26,53 +26,6 @@ impl Table {
             .values()
             .map(|(flow, name, _)| (flow, name.as_str()))
     }
-    #[cfg(test)]
-    pub fn summary(&self, en: bool) -> Vec<String> {
-        let mut processes = BTreeMap::new();
-        let mut routes = BTreeMap::new();
-        let mut out = Vec::new();
-        for (flow, process, _) in self.rows.values() {
-            *routes.entry(flow.route.as_str()).or_insert(0usize) += 1;
-            if let Some(bytes) = total(flow) {
-                let key = if process.is_empty() {
-                    if en {
-                        "Unknown"
-                    } else {
-                        "未知进程"
-                    }
-                } else {
-                    process.as_str()
-                };
-                let sum = processes.entry(key).or_insert(0u64);
-                *sum = sum.saturating_add(bytes);
-            }
-        }
-        if self.rows.is_empty() {
-            return out;
-        }
-        let label = if en { "Retained flows" } else { "保留连接" };
-        out.push(format!("{label}   {}", self.rows.len()));
-        for (route, count) in routes {
-            out.push(format!(
-                "{}    {:.1}%    ({})",
-                route,
-                count as f64 * 100. / self.rows.len() as f64,
-                count
-            ));
-        }
-        let mut ranks: Vec<_> = processes.into_iter().collect();
-        ranks.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-        let max = ranks.first().map(|(_, v)| *v).unwrap_or_default().max(1);
-        for (name, v) in ranks {
-            out.push(format!(
-                "{}    {}    {}",
-                name,
-                size(Some(v)),
-                "▰".repeat((v as f64 / max as f64 * 18.).round() as usize)
-            ));
-        }
-        out
-    }
     pub fn clear(&mut self) {
         self.rows.retain(|id, (f, _, _)| {
             if f.closed {
@@ -208,7 +161,10 @@ fn tracks_closed_rows_without_double_counting() {
     t.ingest(1, &[flow.clone()], &table, true);
     t.ingest(1, &[flow.clone()], &table, true);
     assert_eq!(t.rows.len(), 1);
-    assert!(t.summary(true).iter().any(|s| s.contains("11 B")));
+    let (rank, _, coverage) = crate::traffic::breakdown(t.retained(), true, "");
+    assert_eq!(rank.len(), 1);
+    assert_eq!(rank[0].amount.as_str(), "11 B");
+    assert_eq!(coverage, "1/1 metered");
     flow.closed = true;
     t.ingest(1, &[flow.clone()], &table, true);
     t.clear();

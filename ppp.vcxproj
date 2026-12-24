@@ -1125,10 +1125,6 @@
     <ClCompile Include="ppp\text\Encoding.cpp" />
     <ClCompile Include="ppp\threading\Executors.cpp" />
     <ClCompile Include="ppp\threading\Thread.cpp" />
-    <ClInclude Include="ppp\win32\network\NetworkInterface.h" />
-    <ClInclude Include="ppp\win32\network\Router.h" />
-    <ClInclude Include="ppp\win32\Win32Native.h" />
-    <ClInclude Include="ppp\win32\Win32Variant.h" />
     <ClInclude Include="windows\ppp\net\Win32SocketAcceptor.h" />
     <ClInclude Include="windows\ppp\win32\network\Firewall.h" />
     <ClInclude Include="windows\ppp\win32\network\NetworkInterface.h" />

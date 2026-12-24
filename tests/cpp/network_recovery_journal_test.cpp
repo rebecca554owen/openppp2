@@ -1,5 +1,8 @@
 #include <ppp/app/client/NetworkRecoveryJournal.h>
 
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <cassert>
 #include <filesystem>
 #include <iostream>

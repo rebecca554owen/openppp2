@@ -7,6 +7,7 @@
 
 #include <ppp/tap/ITap.h>
 
+#include <atomic>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -73,7 +74,8 @@ namespace ppp {
             bool DispatchDatagram(const void* packet, int packet_size) noexcept;
 
         private:
-            bool opened_ = false;
+            enum class State { Initial, Open, Closed };
+            std::atomic<State> state_{State::Initial};
             std::mutex host_input_lock_;
             HostInputHandler host_input_;
             std::mutex inbound_lock_;

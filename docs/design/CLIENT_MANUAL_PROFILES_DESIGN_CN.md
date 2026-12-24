@@ -1,15 +1,15 @@
 # 桌面客户端手动节点与启动参数设计
-> Status: Active
+> Status: Historical design baseline (2026-07-22)
 > Type: Design
 > Last verified: 8c8a888
 
 > **用途：**记录桌面 Client 手动节点和启动参数的状态绑定设计。
 > **适用对象：**维护桌面 Client 的开发者和评审者。
-> **当前状态：**实现对照设计；不是稳定接口或发布承诺。
+> **当时状态：**实现对照设计；不是稳定接口或发布承诺。
 > **最后核对依据：**`desktop/client/src-tauri/src/{preferences,manual_nodes,launch_options,desktop}.rs`、`ppp/app/ApplicationConfig.cpp` 与桌面 manifest，2026-07-22。
 > **上一层索引：**[Design Documents](README.md)
 
-> **核对提示：**本文档只描述当前仓库内的桌面实现与已知限制。字段映射、后端校验和平台打包能力都必须以当前代码和测试为准。
+> **核对提示：**本文档记录当时 Tauri 实现与已知限制；字段映射、校验以当前共享核心及测试为准。Slint 发行范围见[发行及回滚说明](../operations/releases/v2.1.10.4.md)。
 
 ## 目标
 
@@ -49,7 +49,7 @@ Windows/macOS 客户端支持不依赖订阅的单节点新增、编辑、删除
 
 ## 后端接口
 
-完整命令表见 [项目接口全景图 §9](../reference/PROJECT_INTERFACE_MAP_CN.md)。与手动节点/启动参数直接相关：
+Tauri 命令注册见 [desktop.rs](../../desktop/client/src-tauri/src/desktop.rs)。与手动节点/启动参数直接相关：
 
 - `client_bootstrap` — 合并节点、全局启动参数、设置。
 - `client_upsert_manual_node` / `client_delete_manual_node` — 手动节点 CRUD（`manual:` 前缀 ID）。

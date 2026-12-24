@@ -1,15 +1,15 @@
 # OpenPPP2 Client 管理器 UI/UX 设计
-> Status: Active
+> Status: Historical design baseline (2026-07-22)
 > Type: Design
 > Last verified: 8c8a888
 
 > **用途：**记录桌面 Client 管理器的状态绑定 UI/UX 设计和实现对照。
 > **适用对象：**桌面 Client 开发者、设计评审者和维护者。
-> **当前状态：**v2 设计基线；实现位于 `desktop/client/`，以代码为准，不是稳定接口或跨平台发布承诺。
+> **当时状态：**v2 设计基线；实现位于 `desktop/client/`，以代码为准，不是稳定接口或跨平台发布承诺。
 > **最后核对依据：**`desktop/client/`、`ppp/app/ApplicationMainLoop.cpp`、`ppp/app/client/VEthernetExchanger.cpp` 与本仓库平台代码，2026-07-22。
 > **上一层索引：**[Design Documents](README.md)
 
-> **核对提示：**本文档的可用性矩阵记录当前实现和设计约束。桌面 Client 当前以进程事件和统计流驱动本地状态；它不是 `RuntimeSnapshot` 生命周期契约的消费者。
+> **核对提示：**本文档的可用性矩阵记录当时的 Tauri 实现和设计约束：当时 Client 以进程事件和统计流驱动本地状态，不是 `RuntimeSnapshot` 生命周期契约消费者。不能据此断言当前 Slint 发行端行为；见[发行及回滚说明](../operations/releases/v2.1.10.4.md)。
 
 > 日期：2026-07-22
 > 范围：Windows/macOS Client 管理器（Tauri + Svelte），配套 `SUB_CLIENT_DESIGN_CN.md`
@@ -38,7 +38,7 @@
 | 结构化运行态（phase/effective_path/last_error） | ✅ stats 的 `runtime` 对象；UI 透传引擎字符串 | 同上 |
 | TUN IP/网关/掩码、本地代理端口 | ✅ wrapper 自有（启动参数和自己生成的配置） | `desktop/client/src-tauri/src/launch_options.rs` |
 | 进程 PID / 运行时长 | ✅ wrapper 进程状态和本地计时 | `desktop/client/src-tauri/src/process.rs`、`desktop/client/src/lib/runtime/tauri.js` |
-| 运行时版本 / 平台 | ⚠️ 侧栏当前为静态展示，不应作为实时引擎事实 | `desktop/client/src/lib/components/Sidebar.svelte` |
+| 运行时版本 / 平台 | ⚠️ 历史静态侧栏已不在当前 Tauri 入口链，静态界面不得作实时引擎事实 | 当前入口：`desktop/client/src/App.svelte` |
 | 流量额度/剩余量/到期时间 | ❌ 订阅不含，仅管理端 API 与服务器间内部协议有 | `go/ppp/User.go`、`go/ppp/Subscription.go` |
 | 节点在线状态 | ❌ 订阅不含，仅管理端 `/api/v1/servers` | `go/ppp/Admin.go` |
 | 节点负载 | ❌ **代码中不存在此概念** | 本仓库未定义对应字段 |
@@ -181,7 +181,7 @@ wrapper 语义：速度 = 相邻两行字节差分 ÷ 间隔；累计流量透�
 - Rust：`process.rs`、`stats.rs`、`telemetry.rs`、`pinger.rs`、`config.rs`、`manual_nodes.rs`、`launch_options.rs`、`preferences.rs`、`desktop.rs`。
 - 前端 runtime：`src/lib/runtime/{model,mock,tauri,index}.js`；路由 `connection|nodes|subscription|logs|config|settings`。
 - 节点表为普通表格（无虚拟滚动）；延迟为事件驱动探测；语言/外观设置为占位偏好。
-- 命令与事件清单见 [项目接口全景图 §9](../reference/PROJECT_INTERFACE_MAP_CN.md)。
+- Tauri 命令注册与转发见 [desktop.rs](../../desktop/client/src-tauri/src/desktop.rs)。
 
 ## 8. 预览
 

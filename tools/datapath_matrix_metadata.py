@@ -177,6 +177,7 @@ def evaluate_performance_gate(records: list[dict], mode: str, threshold: float) 
         return {"mode": mode, "threshold": threshold, "status": "off", "pairs": [], "failed_pairs": []}
 
     grouped = {}
+    duplicates = set()
     for record in records:
         key = (
             record.get("round"), record.get("parallel_flows"), record.get("direction"),
@@ -184,7 +185,10 @@ def evaluate_performance_gate(records: list[dict], mode: str, threshold: float) 
         )
         stacks = grouped.setdefault(key, {})
         if record.get("requested_tcp_stack") in {"native", "xtcp"}:
-            stacks[record["requested_tcp_stack"]] = record
+            stack = record["requested_tcp_stack"]
+            if stack in stacks:
+                duplicates.add(key)
+            stacks[stack] = record
 
     pairs = []
     for key, stacks in sorted(grouped.items()):
@@ -192,7 +196,9 @@ def evaluate_performance_gate(records: list[dict], mode: str, threshold: float) 
             "round": key[0], "parallel_flows": key[1], "direction": key[2],
             "requested_tap_gso": key[3], "active_tap_gso": key[4],
         }
-        if "native" not in stacks or "xtcp" not in stacks:
+        if key in duplicates:
+            pair.update(status="fail", reason="duplicate_pair_member", ratio=None)
+        elif "native" not in stacks or "xtcp" not in stacks:
             pair.update(status="fail", reason="incomplete_pair", ratio=None)
         else:
             native_bps = stacks["native"].get("goodput_bps")

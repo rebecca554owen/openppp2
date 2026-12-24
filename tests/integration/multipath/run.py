@@ -2876,15 +2876,6 @@ def production_smoke(args: argparse.Namespace) -> int:
                       "tbf_burst_kb": args.tbf_burst_kb,
                       "ack_priority": args.ack_priority,
                       "congestion_control": args.congestion_control,
-                      "candidate": {"path": str(run_binary), "sha256": binary_sha256},
-                      "topology": str(topology_path), "paths": [path["id"] for path in selected_paths],
-                      "fixed_pool": fixed_pool,
-                      "tcp_turbo": args.tcp_turbo,
-                      "carriers_per_path": carriers_per_path,
-                      "executor_concurrency": args.concurrent,
-                      "tbf_burst_kb": args.tbf_burst_kb,
-                      "ack_priority": args.ack_priority,
-                      "congestion_control": args.congestion_control,
                       "direction_mode": args.direction,
                       "directions": directions, "passed": True}
             result_path = output / ("intent-acceptance.json" if intent_mode else "six-flow-integrity.json")
@@ -2894,12 +2885,6 @@ def production_smoke(args: argparse.Namespace) -> int:
             result_path.write_text(json.dumps(result, indent=2) + "\n")
             if not result["passed"]:
                 print(f"FAIL: six-flow integrity passed, but the {args.min_path_utilization:.1%} per-path utilization requirement failed; result={result_path}", file=sys.stderr)
-                return 1
-            return 0
-            result_path.write_text(json.dumps(result, indent=2) + "\n")
-            if not result["passed"]:
-                print(f"FAIL: six-flow integrity passed, but the {args.min_path_utilization:.1%} "
-                      f"per-path utilization requirement failed; result={result_path}", file=sys.stderr)
                 return 1
             return 0
 

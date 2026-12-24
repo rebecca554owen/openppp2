@@ -213,13 +213,13 @@ namespace ppp
         	value->Next = NULLPTR;
         	value->Previous = NULLPTR;
 
-        	LinkedListNode<T> current = node->Previous;
+            std::shared_ptr<LinkedListNode<T> > current = node->Previous;
         	if (current == NULLPTR)
         	{
         		return this->AddFirst(value);
         	}
 
-        	current.Next = value;
+            current->Next = value;
         	node->Previous = value;
         	value->Next = node;
         	value->Previous = current;

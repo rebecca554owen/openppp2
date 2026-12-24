@@ -77,13 +77,22 @@ namespace ppp {
                 }
 
                 VirtualEthernetDatagramPortStaticPtr StaticDatagramPortManager::ReleaseDatagramPort(uint64_t key) noexcept {
+                    return ReleaseDatagramPort(key, nullptr);
+                }
+
+                VirtualEthernetDatagramPortStaticPtr StaticDatagramPortManager::ReleaseDatagramPort(
+                    uint64_t key, const VirtualEthernetDatagramPortStatic* expected) noexcept {
                     VirtualEthernetDatagramPortStaticPtr datagram_port;
                     {
                         std::lock_guard<std::mutex> scope(syncobj_);
-                        ppp::collections::Dictionary::TryRemove(static_echo_datagram_ports_, key, datagram_port);
+                        auto pos = static_echo_datagram_ports_.find(key);
+                        if (pos == static_echo_datagram_ports_.end() ||
+                            (expected && pos->second.get() != expected)) return nullptr;
+                        datagram_port = std::move(pos->second);
+                        static_echo_datagram_ports_.erase(pos);
                     }
 
-                    if (NULLPTR != datagram_port) {
+                    if (!expected && NULLPTR != datagram_port) {
                         datagram_port->Dispose();
                     }
 

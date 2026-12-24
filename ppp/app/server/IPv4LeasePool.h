@@ -170,10 +170,9 @@ namespace ppp {
                 /**
                  * @brief Internal auto-allocation without lock acquisition.
                  *
-                 * @details Called by AcquireManual while the caller already holds
-                 *          LockObj_.  Same scanning algorithm as AcquireAuto but
-                 *          without re-acquiring the lock or releasing the session
-                 *          lease (caller already did that).
+                 * @details Called by AcquireAuto or AcquireManual with
+                 *          LockObj_ held and the existing session lease released.
+                 *          Emits the allocation outcome metric; not the entry metric.
                  *
                  * @param session_id The session identifier.
                  * @return Result with the allocated address, or failure.

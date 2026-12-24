@@ -127,7 +127,6 @@ namespace ppp {
                 std::shared_ptr<boost::asio::strand<boost::asio::io_context::executor_type>> log_strand_;   ///< Strand that serializes all log file operations to avoid concurrent writes.
                 std::size_t                                                     log_file_size_    = 0;       ///< Accumulated byte count written to `log_file_` since last rotation.
                 int                                                             log_file_day_key_ = -1;      ///< Calendar-day key (YYYYMMDD) of the current log file; triggers rotation on change.
-                bool                                                            flush_scheduled_  = false;   ///< True when a deferred flush task is already posted to the strand.
                 std::list<ppp::string>                                          pending_lines_;              ///< Lines queued for batch write; drained by `FlushPending()`.
             };
         }

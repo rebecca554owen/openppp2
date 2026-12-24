@@ -3,7 +3,7 @@ set -euo pipefail
 
 NDK_ROOT="${NDK_ROOT:-/root/android/abi}"
 THIRD_PARTY_DIR="${THIRD_PARTY_DIR:-/root/android}"
-PROJECT_ROOT="/mnt/e/Desktop/openppp2-next/openppp2"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD_DIR="/tmp/openppp2-android-build-$$"
 ANDROID_ABI="arm64-v8a"
 

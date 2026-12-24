@@ -1,5 +1,7 @@
 # 桌面客户端
-> **支持状态：**实验性；仅用于从源码运行评估，当前验证目标为 Windows。不提供受支持的安装程序或发布包。
+
+Windows x64 的 Slint 便携包及回滚方式见[已审阅的发行说明](../operations/releases/v2.1.10.4.md)。以下源码运行步骤仅适用于 Tauri 备用客户端。
+> **Tauri 备用客户端状态：**实验性；仅用于从源码运行评估，当前验证目标为 Windows。不提供 Tauri 安装程序或发布包。
 > Type: Guide
 > Last verified: 2026-12-06
 >

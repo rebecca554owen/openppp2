@@ -29,7 +29,7 @@ int main() {
     std::vector<unsigned> list;
     for (auto text : {"", "1,", ",1", "1,,2", "1,1", "1, 3", "-1", "+1", "1-3", "4294967296"})
         CHECK(!ParseXtcpCpuList(text, list));
-    CHECK(ParseXtcpCpuList("3,1", list) && list[0] == 3 && list[1] == 1);
+    CHECK(ParseXtcpCpuList("3,1", list) && list.size() == 2 && list[0] == 3 && list[1] == 1);
     CHECK(SelectXtcpWorkerAffinity("workers", "3,1", "1", 2, cpus, true).enabled);
     CHECK(!SelectXtcpWorkerAffinity("workers", "3,2", "1", 2, cpus, true).valid);
     CHECK(!SelectXtcpWorkerAffinity("workers", "3", "1", 2, cpus, true).valid);

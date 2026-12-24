@@ -239,7 +239,8 @@ inline bool BuildTcpV4GsoSegment(const TcpV4GsoFrame& source, size_t payload_off
     WriteBE16(output + 2, static_cast<uint16_t>(output_size));
     WriteBE32(output + source.ihl + 4, source.initial_sequence + static_cast<uint32_t>(payload_offset));
     if (payload_offset + payload_size != source.payload_size) {
-        output[source.ihl + 13] &= static_cast<uint8_t>(~0x08U);
+        // FIN and PSH belong to the tail of the original TCP payload.
+        output[source.ihl + 13] &= static_cast<uint8_t>(~0x09U);
     }
 
     output[10] = 0;

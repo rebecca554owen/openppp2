@@ -28,7 +28,7 @@
 
 ## 2. Linux
 
-- **权限：** TUN 客户端和服务端需要 root 或 `CAP_NET_ADMIN`，并且 `/dev/net/tun` 可用（容器里需额外映射）。代理模式不需要。
+- **权限：** 原生 `--mode=client` 和服务端启动要求 root；POSIX 检查不接受仅持有 `CAP_NET_ADMIN` 的非 root 进程。TUN 客户端或 IPv6 转发服务端需要可用的 `/dev/net/tun`（容器里需额外映射）。独立代理进程角色见[代理模式](PROXY_MODE_CN.md)。
 - **默认网卡名：** `ppp`（`--tun=<名称>` 修改）。
 - **生产构建档位：** `openppp2-linux-amd64.zip` 是通用兼容包，保留 XTCP，关闭
   io_uring、SYSNAT 和 SIMD。只有在 Linux 5.10+、具备所需 BPF/TC

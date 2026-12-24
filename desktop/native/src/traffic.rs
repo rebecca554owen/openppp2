@@ -26,7 +26,7 @@ fn size(n: u64) -> String {
     unreachable!()
 }
 
-fn breakdown<'a>(
+pub(crate) fn breakdown<'a>(
     rows: impl Iterator<Item = (&'a Flow, &'a str)>,
     en: bool,
     query: &str,

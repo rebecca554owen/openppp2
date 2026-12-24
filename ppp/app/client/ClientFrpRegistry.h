@@ -19,6 +19,7 @@ public:
     bool Add(bool in, bool tcp, int remote_port, const MappingPortPtr& value) noexcept;
     MappingPortPtr Get(bool in, bool tcp, int remote_port) noexcept;
     MappingPortPtr Remove(bool in, bool tcp, int remote_port) noexcept;
+    MappingPortPtr Remove(bool in, bool tcp, int remote_port, const MappingPortPtr& expected) noexcept;
     void Tick(std::uint64_t now) noexcept;
     void ReleaseAll() noexcept;
 
