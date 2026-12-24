@@ -33,7 +33,7 @@ using ppp::telemetry::Level;
 
 namespace {
 
-constexpr const char* kGeoCacheVersion = "v1";
+constexpr const char* kGeoCacheVersion = "v2";
 
 struct GeoOutputPaths final {
     ppp::string bypass_full;
@@ -142,7 +142,9 @@ static bool TryLoadGeoRulesCache(
     int bypass_lines = 0;
     int dns_lines = 0;
     unsigned long long cached_fp_raw = 0;
-    if (std::sscanf(meta_text.data(), "%*s%llu %d %d", &cached_fp_raw, &bypass_lines, &dns_lines) < 3) {
+    char cached_version[16] = {};
+    if (std::sscanf(meta_text.data(), "%15s%llu %d %d", cached_version, &cached_fp_raw, &bypass_lines, &dns_lines) != 4 ||
+        strcmp(cached_version, kGeoCacheVersion) != 0) {
         return false;
     }
     cached_fp = static_cast<size_t>(cached_fp_raw);
@@ -873,7 +875,9 @@ namespace ppp {
 
                 result.skipped_lines = skipped;
 
-                if (!result.cache_hit) {
+                if (!result.cache_hit &&
+                    (cidr_set.empty() || !result.output_bypass_path.empty()) &&
+                    (dns_rule_lines.empty() || !result.output_dns_rules_path.empty())) {
                     WriteGeoRulesCache(fingerprint, output_paths, result);
                 }
 

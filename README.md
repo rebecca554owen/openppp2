@@ -14,7 +14,7 @@ English | [简体中文](README_CN.md)
 
 OPENPPP2 is a C++ network runtime. The root CMake project builds the native
 `ppp` executable and the static `openppp2_lib` library. This page is the
-repository entry point; use the task pages below for current instructions.
+repository entry point; use the task pages below for current instructions. If this README came from an extracted ZIP without the source tree, use the [documentation index on GitHub](https://github.com/Miaocchi/openppp2/blob/main/docs/README.md) or the [online handbook](https://miaocchi.github.io/openppp2/) instead of the relative source links. [中文手册](https://miaocchi.github.io/openppp2/zh/).
 
 ## One first-use path
 
@@ -41,16 +41,14 @@ For a first native `ppp` run, follow these pages in order:
   Linux, or Darwin platform sources selected by the root CMake build. The
   root project includes `tests/` only with `-DENABLE_TESTS=ON`; see the
   [development documentation](docs/development/README.md) for supported test workflows.
-- **Guardian:** `go/` and `go/guardian/` are Go modules with their own
-  manifests and documentation. They are companion surfaces, not root CMake
-  targets.
+- **Go companions:** `go/` is the management backend; `go/guardian/` is the local supervisor, with a separate TUI module. See the [Go product map](go/debug.md); they are not root CMake targets.
 - **Android:** `android/` contains the in-tree Flutter application and
   Android/NDK build files.
 - **iOS:** `ios/` is a CMake project (`ios/CMakeLists.txt` building
   `openppp2_ios` / `OpenPPP2.xcframework`) plus an Xcode host app and Network
   Extension project (`ios/App/OpenPPP2.xcodeproj`), while `ios/App/Package.swift`
   only hosts logic tests (`OpenPPP2LogicTests`).
-- **Desktop:** `desktop/client/` has separate Svelte/Vite and Tauri manifests.
+- **Desktop:** `desktop/` has a shared Rust core, Slint native GUI, and the Svelte/Vite/Tauri fallback. See the [desktop release entry](docs/operations/releases/v2.1.10.4.md).
 
 These companion surfaces have independent build and readiness boundaries. Read
 their local documentation and manifests before treating Guardian, Android, iOS,
@@ -63,37 +61,12 @@ does not build them.
   `server.multipath` configuration over VMUX with authenticated carriers.
 - **VMUX TCP intent routing (off by default):** Opt-in `mux.intent`
   per-flow classification and path selection on negotiated `flow_v2` sessions.
-- **Pinned XTCP userspace TCP (`ENABLE_XTCP`):** Compiled by default into
-  supported Linux, Android, and Windows x64 builds (prepared via
-  `tools/prepare_xtcp.sh`); selected explicitly at runtime with
-  `--tcp-stack=xtcp`.
-- **Linux build profiles:** `openppp2-linux-amd64.zip` is the generic
-  compatibility build (`ENABLE_XTCP=ON` with `io_uring`, SYSNAT, and SIMD
-  disabled), whereas `-modern` and SIMD profiles require Linux 5.10+, BPF/TC
-  permissions, and x86-64 AES-NI/AVX2 support.
+- **Pinned XTCP userspace TCP (`ENABLE_XTCP`):** Default-on in supported root CMake configurations; other platform/build entry points differ. Verify the specific build option; runtime selection is explicit with `--tcp-stack=xtcp`. See the [CLI reference](docs/reference/CLI_REFERENCE.md).
+- **Linux build profiles:** Choose the generic compatibility package unless the requirements for your selected feature combination are known. See [platform profiles](docs/guides/PLATFORMS.md#2-linux) for `-modern` and the separately selectable variants.
 
 ## `ppp` startup chain
 
-Before bootstrapping the full runtime, `main.cpp` checks and short-circuits
-`NetworkRecoveryJournal` recovery commands and offline policy CLI commands via
-`ApplicationPolicyCommand::Dispatch`. For a normal runtime invocation, the
-native process follows this path:
-
-```text
-main.cpp
-  -> ppp::facade::RunApplication()
-  -> PppApplication::GetInstance().Run()
-  -> PreparedArgumentEnvironment()
-  -> Executors::Run()
-  -> RunPreparedApplication()
-  -> PppApplication::Main()
-```
-
-Argument preparation loads the configuration, resolves the application mode,
-and prepares the network-interface context. The normal path then enters
-`Main()`, which performs host preflight and starts the selected client, server,
-or proxy runtime. See [Startup and lifecycle](docs/architecture/STARTUP_AND_LIFECYCLE.md)
-for the implementation-level sequence and shutdown behavior.
+Before bootstrapping, `main.cpp` dispatches network-recovery commands and offline policy CLI commands. The normal runtime loads configuration, resolves the role, initializes its executor and starts the selected process path. See [startup and lifecycle](docs/architecture/STARTUP_AND_LIFECYCLE.md#entry-and-process-owner) for the implementation sequence and shutdown, and the [source reading guide](docs/development/SOURCE_READING_GUIDE.md) for callers.
 
 ## Canonical versus historical material
 

@@ -444,7 +444,7 @@ runner that provides the required OS, permissions, and isolation.
 | Evidence | Workflow/job | Current state |
 |---|---|---|
 | Static contracts and lifecycle wiring | `.github/workflows/test.yml` -> `cpp-linux` | Present; extend when new resources are added. |
-| CTest and C++ coverage | `test.yml` -> `cpp-linux`; `test-linux-coverage.yml` | Present; coverage workflow may skip when `/root/dev` dependencies are absent. |
+| CTest and C++ coverage | `test.yml` -> `cpp-linux`; `build-linux-amd64.yml` -> baseline native coverage (main/manual) | Standalone and root-linked evidence have separate scopes; release requires the root coverage report. |
 | Lifecycle ASan/UBSan | `test.yml` -> `lifecycle-sanitizers` | Present on Linux. |
 | C++ TSan | `test.yml` -> `cpp-tsan` | Present on Linux. |
 | Linux privileged rollback | `test.yml` -> `cpp-linux` -> namespace rollback | Present; requires `sudo`, snapshots and a machine-readable summary are uploaded even when the job fails. |

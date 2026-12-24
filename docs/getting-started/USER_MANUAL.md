@@ -26,7 +26,7 @@ OPENPPP2 is a single-file, cross-platform virtual network program, `ppp`. The sa
 
 ## 2. Choose a package
 
-Each release provides these binary packages (core `ppp` packages unpack to `ppp` or `ppp.exe`):
+The current [required release manifest](../../.github/workflows/release.yml) includes these normal packages; use the exact tag and its published assets rather than assuming all historical tags have this list. Core packages unpack to `ppp` or `ppp.exe`.
 
 | Platform | Package | Notes |
 |---|---|---|
@@ -36,18 +36,19 @@ Each release provides these binary packages (core `ppp` packages unpack to `ppp`
 | | `openppp2-linux-amd64-{io-uring,tc,tc-io-uring,tc-simd,io-uring-simd,tc-io-uring-simd}.zip` | Explicit io_uring / SYSNAT / SIMD build variants |
 | | `openppp2-linux-amd64-debian10.zip` | For older glibc |
 | Linux cross-arch | `openppp2-linux-{aarch64,armv7l,riscv64,ppc64el,s390x,mipsel}-cross.zip` | Compatibility profile cross-architecture archives |
-| Windows | `openppp2-windows-x64-Release.zip`, `openppp2-windows-ARM64-Release.zip` | |
+| Windows kernel | `openppp2-windows-x64-Release.zip`, `openppp2-windows-ARM64-Release.zip` | Native executables and platform files |
+| Windows x64 GUI | `openppp2-slint-windows-x64.zip` | Slint portable ZIP, unsigned, with matching kernel; [release and rollback notes](../operations/releases/v2.1.10.4.md) |
 | macOS | `openppp2-darwin-arm64.zip`, `openppp2-darwin-x86_64.zip` | |
 | Android | `app-release.apk`, `openppp2-android-{arm64-v8a,armeabi-v7a,x86,x86_64}.zip` | Release APK and native libraries for app integration |
 | Guardian | `guardian-linux-{amd64,arm64}.tar.gz`, `guardian-darwin-{amd64,arm64}.tar.gz`, `guardian-windows-amd64.zip` | Local supervisor daemon and management UI |
 
-Packages with `-asan` are debug builds; do not use them in production. To build yourself, see [Development](../development/README.md).
+The three `-asan` packages in the manifest are diagnostic sanitizer builds; do not use them in production. To build yourself, see [Development](../development/README.md).
 
 ## 3. Privileges and system changes
 
 | System item | TUN client | Proxy client | Server |
 |---|---|---|---|
-| Privileges | Administrator / root (`CAP_NET_ADMIN` on Linux) | Usually none on desktop; mobile uses the OS VPN consent | Administrator / root (checked at startup) |
+| Privileges | Administrator / root | Independent desktop `--mode=proxy` needs no administrator; mobile uses the OS VPN consent | Administrator / root (checked at startup) |
 | Virtual adapter | Created | Not created on desktop | Not created (platform-dependent for IPv6 and similar features) |
 | System routes | Tunnel and split routes added, restored on exit | Unchanged | Unchanged |
 | System DNS | Set to tunnel DNS (`--dns` or derived from `dns.servers`) | Unchanged | Unchanged |

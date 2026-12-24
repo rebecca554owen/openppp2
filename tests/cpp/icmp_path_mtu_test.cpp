@@ -19,6 +19,9 @@ using ppp::app::protocol::TryParseIcmpIPv6PathMtuError;
 using ppp::app::protocol::GetVirtualEthernetIPv6PathMtuCache;
 using ppp::app::protocol::VirtualEthernetIPv6PathMtuAddress;
 
+bool ObservePmtuFromOtherTranslationUnit(ppp::UInt32 v4,
+    const VirtualEthernetIPv6PathMtuAddress& v6, ppp::UInt64 now) noexcept;
+
 namespace {
 
 constexpr int kOuterHeaderLength = 20;
@@ -209,4 +212,31 @@ BOOST_AUTO_TEST_CASE(ipv6_cache_only_lowers_pmtu_and_expires) {
     BOOST_TEST(cache.Lookup(destination, now + 2) == 1280);
     BOOST_TEST(cache.Lookup(destination,
         now + ppp::app::protocol::VirtualEthernetIPv6PathMtuCache::kLifetimeMilliseconds + 3) == 0);
+}
+
+BOOST_AUTO_TEST_CASE(pmtu_observation_visible_across_translation_units) {
+    auto& v4 = GetVirtualEthernetPathMtuCache();
+    auto& v6 = GetVirtualEthernetIPv6PathMtuCache();
+    v4.Clear();
+    v6.Clear();
+    const auto destination4 = htonl(kRemote);
+    VirtualEthernetIPv6PathMtuAddress destination6;
+    BOOST_REQUIRE(VirtualEthernetIPv6PathMtuAddress::TryCreate(kIPv6Remote, destination6));
+    auto other6 = destination6;
+    other6.Bytes.back() ^= 1;
+    const ppp::UInt64 now = 1200;
+
+    BOOST_REQUIRE(ObservePmtuFromOtherTranslationUnit(destination4, destination6, now));
+    BOOST_TEST(v4.Lookup(destination4, now) == 1300);
+    BOOST_TEST(v6.Lookup(destination6, now) == 1300);
+    BOOST_TEST(ComputeDynamicTcpMss(true, kVEthernetTunnelOverhead,
+        v4.Lookup(destination4, now)) == 1260);
+    BOOST_TEST(ComputeDynamicTcpMss(false, kVEthernetTunnelOverhead,
+        v6.Lookup(destination6, now)) == 1240);
+    BOOST_TEST(v4.Lookup(htonl(kRouter), now) == 0);
+    BOOST_TEST(v6.Lookup(other6, now) == 0);
+    BOOST_TEST(v4.Lookup(destination4,
+        now + ppp::app::protocol::VirtualEthernetPathMtuCache::kLifetimeMilliseconds) == 0);
+    BOOST_TEST(v6.Lookup(destination6,
+        now + ppp::app::protocol::VirtualEthernetIPv6PathMtuCache::kLifetimeMilliseconds) == 0);
 }

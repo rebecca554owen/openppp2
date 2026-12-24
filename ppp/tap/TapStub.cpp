@@ -29,11 +29,11 @@ namespace ppp {
         }
 
         bool TapStub::IsReady() noexcept {
-            return NULLPTR != GetContext();
+            return state_.load(std::memory_order_acquire) != State::Closed && NULLPTR != GetContext();
         }
 
         bool TapStub::IsOpen() noexcept {
-            return opened_ && IsReady();
+            return state_.load(std::memory_order_acquire) == State::Open && NULLPTR != GetContext();
         }
 
         bool TapStub::SetInterfaceMtu(int /*mtu*/) noexcept {
@@ -41,18 +41,23 @@ namespace ppp {
         }
 
         bool TapStub::Open() noexcept {
-            if (!IsReady()) {
+            if (NULLPTR == GetContext()) {
                 return ppp::diagnostics::SetLastError(ppp::diagnostics::ErrorCode::TunnelOpenFailed);
             }
 
-            if (opened_) {
+            State expected = State::Initial;
+            if (!state_.compare_exchange_strong(expected, State::Open, std::memory_order_acq_rel)) {
                 return ppp::diagnostics::SetLastError(ppp::diagnostics::ErrorCode::RuntimeStateTransitionInvalid);
             }
 
-            opened_ = true;
             ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "tap", "TapStub opened (proxy-only mode)");
             ppp::telemetry::Count("tap.stub.open", 1);
             return true;
+        }
+
+        void TapStub::Dispose() noexcept {
+            if (state_.exchange(State::Closed, std::memory_order_acq_rel) == State::Closed) return;
+            ITap::Dispose();
         }
 
         bool TapStub::Output(const std::shared_ptr<Byte>& /*packet*/, int /*packet_size*/) noexcept {

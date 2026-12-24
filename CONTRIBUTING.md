@@ -2,8 +2,7 @@
 
 Use an isolated feature branch, keep commits scoped, and match the style of the files you touch. Native code is
 C++17 with four-space indentation. Go changes must be `gofmt` formatted, Dart changes must pass the existing
-Flutter analysis and test gates, and Desktop Client changes must pass the Svelte/JS (`npm test` in
-`desktop/client`) and Rust (`cargo test --locked --manifest-path src-tauri/Cargo.toml`) checks.
+Flutter analysis and test gates. Desktop Client changes require the relevant checks in [Testing](docs/development/TESTING.md#windows-slint-client), including shared Rust core and Slint targets as applicable; keep the existing Tauri Svelte/JS (`npm test` in `desktop/client`) and Rust (`cargo test --locked --manifest-path src-tauri/Cargo.toml`) fallback checks.
 
 ## Boundaries
 

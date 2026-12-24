@@ -5,7 +5,7 @@
 > Parent index: [Archive](../README.md)
 > Language peer: [中文](README_CN.md)
 
-These reports record historical review scope, findings, and governance decisions. They are evidence, not a current security verdict or remediation plan. For current behavior use [Architecture](../../architecture/README.md) and [Reference](../../reference/README.md); for live operations and incidents use [Operations](../../operations/README.md); for current validation use [Testing evidence](../../testing/DNS_ROUTING_POLICY_LINUX_LIVE_CN.md).
+These reports record historical review scope, findings, and governance decisions. They are evidence, not a current security verdict or remediation plan. For current behavior use [Architecture](../../architecture/README.md) and [Reference](../../reference/README.md); for live operations and incidents use [Operations](../../operations/README.md); for current validation use [Testing evidence index](../../testing/README.md).
 
 ## Runtime, networking, and command paths
 

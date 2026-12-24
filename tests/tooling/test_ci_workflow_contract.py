@@ -42,6 +42,7 @@ class CIWorkflowContractTests(unittest.TestCase):
         )
         for command in required_commands:
             self.assertIn(command, workflow)
+        self.assertIn("test_network_lifecycle_issue_pack", workflow)
 
     def test_cpp_and_desktop_jobs_have_build_and_test_gates(self) -> None:
         workflow = self.read("test.yml")
@@ -64,6 +65,9 @@ class CIWorkflowContractTests(unittest.TestCase):
         script = (ROOT / "scripts" / "run-lifecycle-sanitizers.sh").read_text(
             encoding="utf-8"
         )
+        selected = script.split("set --", 1)[1].split("cmake --build", 1)[0].replace("\\", "").split()
+        self.assertIn('cmake --build "$BUILD_DIR" --target "$@"', script)
+        self.assertIn('for test_binary in "$@"', script)
         for target in (
             "network_recovery_journal_test",
             "network_ownership_test",
@@ -73,7 +77,7 @@ class CIWorkflowContractTests(unittest.TestCase):
             "route_platform_adapters_test",
             "linux_route_platform_contract_test",
         ):
-            self.assertGreaterEqual(script.count(target), 2)
+            self.assertIn(target, selected)
         self.assertIn("ENABLE_SANITIZERS=ON", script)
 
     def test_lifecycle_acceptance_summary_is_retained_even_on_failure(self) -> None:

@@ -1,6 +1,6 @@
 # P5：旧适配、CLI 与发布实施约束
 
-> Status: Implemented; migration remains draft; v2.1.7 release pending
+> Status: Implemented; migration remains draft; v2.1.7 release pending (2026-10-07 phase record, not current release or acceptance status)
 > Type: Design
 > Last verified: 2026-10-07
 > Parent index: [设计文档](README.md)

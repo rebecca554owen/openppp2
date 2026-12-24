@@ -27,6 +27,10 @@ namespace ppp
         template <typename Duration>
         static constexpr int64_t ElapsedTimed(std::chrono::high_resolution_clock::time_point start, std::chrono::high_resolution_clock::time_point stop) noexcept
         {
+            if (start == std::chrono::high_resolution_clock::time_point())
+            {
+                return 0;
+            }
             if (stop == std::chrono::high_resolution_clock::time_point())
             {
                 stop = std::chrono::high_resolution_clock::now();

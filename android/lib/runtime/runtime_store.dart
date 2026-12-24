@@ -82,17 +82,11 @@ class RuntimeStore extends ChangeNotifier {
   }
 
   bool applyUnknown({required int generation, required int monotonicMs}) {
-    if (generation < _state.generation ||
-        (generation == _state.generation && monotonicMs <= _state.monotonicMs)) {
-      return false;
-    }
-    _state = RuntimeSnapshot(
+    return apply(RuntimeSnapshot(
       generation: generation,
       monotonicMs: monotonicMs,
       phase: RuntimePhase.unknown,
       p2pState: P2PState.unavailable,
-    );
-    notifyListeners();
-    return true;
+    ));
   }
 }

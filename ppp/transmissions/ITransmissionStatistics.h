@@ -114,27 +114,9 @@ namespace ppp
                 /** @brief Converts snapshot pointer to reference for concise access. */
                 ppp::transmissions::ITransmissionStatistics& statistics = *statistics_snapshot;
 
-                /** @brief Computes incoming delta with uint64 wrap-around handling. */
-                if (statistics.IncomingTraffic >= reft.IncomingTraffic)
-                {
-                    incoming_traffic = statistics.IncomingTraffic - reft.IncomingTraffic;
-                }
-                else
-                {
-                    Int128 traffic = (Int128(UINT64_MAX) + statistics.IncomingTraffic.load()) + 1;
-                    incoming_traffic = (uint64_t)(traffic - reft.IncomingTraffic.load());
-                }
-
-                /** @brief Computes outgoing delta with uint64 wrap-around handling. */
-                if (statistics.OutgoingTraffic >= reft.OutgoingTraffic)
-                {
-                    outgoing_traffic = statistics.OutgoingTraffic - reft.OutgoingTraffic;
-                }
-                else
-                {
-                    Int128 traffic = (Int128(UINT64_MAX) + statistics.OutgoingTraffic.load()) + 1;
-                    outgoing_traffic = (uint64_t)(traffic - reft.OutgoingTraffic.load());
-                }
+                // Unsigned subtraction is modulo 2^64, including counter wrap.
+                incoming_traffic = statistics.IncomingTraffic.load() - reft.IncomingTraffic.load();
+                outgoing_traffic = statistics.OutgoingTraffic.load() - reft.OutgoingTraffic.load();
 
                 /** @brief Updates caller reference snapshot for next period computation. */
                 reft.Copy(statistics);

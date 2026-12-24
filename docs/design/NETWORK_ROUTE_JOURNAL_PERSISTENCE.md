@@ -1,10 +1,16 @@
 # Route Journal Persistence Gap
 
-> Status: Open design follow-up
+> Status: Historical design follow-up; platform acceptance still open
 > Type: Architecture
 > Last verified: 2026-10-12
 
 ## Status
+
+This page records the 2026-10-12 design boundary, not a claim that all follow-up
+items are still unimplemented. The versioned route replay worker exists in the
+current source; consult the [lifecycle contract](../architecture/NETWORK_LIFECYCLE_CONTRACT.md#current-evidence-and-gaps)
+for current implementation and platform-evidence boundaries. Retain the original
+requirements and acceptance rows below until separately validated.
 
 OpenPPP2 persists Windows DNS recovery state and route mutation
 intent/confirmation. Versioned snapshot codecs cover the Linux/Darwin record

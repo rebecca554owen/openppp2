@@ -228,6 +228,8 @@ Use `--direction upload` and `--direction download` for the one-way runs.
 the same six SOCKS streams and checks each direction's count, SHA-256,
 receipt, and EOF. The default `sequential` retains the earlier workload.
 
+The following 48-second example is an integrity-only diagnostic (it omits the utilization gate), not the strict three-path performance acceptance below.
+
 ```sh
 sudo python3 tests/integration/multipath/run.py six-flow-integrity \
   --binary ./bin/ppp --profile independent-90-125-180-stable \
@@ -285,8 +287,21 @@ second 3 and take their first sample at second 9. Rates use the recorded
 elapsed time between counter reads. TBF bytes include control traffic and
 TCP acknowledgments for traffic in the opposite direction.
 
-Use `--wire-interval 1 --min-path-utilization 0.95` to require 95% of
-each selected path's configured rate in every second and direction. The
+#### Strict three-path performance
+
+Use the original three-path [#156](https://github.com/Miaocchi/openppp2/issues/156) lab setting with an explicitly authorized isolated Linux fixture, a named binary from the reviewed revision, and a new output directory. This is a reproduction command, not a recorded pass:
+
+```sh
+sudo python3 tests/integration/multipath/run.py six-flow-integrity \
+  --binary /absolute/path/to/ppp --profile independent-90-125-180-stable \
+  --output ./build/multipath-156-strict --flows 6 --direction bidirectional --duration 36 \
+  --wire-interval 1 --min-path-utilization 0.95 --congestion-control cubic \
+  --concurrent 6 --carriers-per-path 1 --pool-metrics --fixed-pool --tcp-turbo
+```
+
+All 36 windows, from the first second onward, must meet the six simultaneous thresholds (95/190/285 Mbit/s in both directions), with 6 verified flows in each direction and no timing errors. This is TBF wire-rate acceptance, not unique payload-rate acceptance. A one-way run, an aggregate rate or a tail-only summary cannot replace it. The [VMUX default-change rollout gate](../../../docs/reference/VMUX_VALIDATION.md) is a separate physical-platform benchmark, not a substitute.
+
+`--wire-interval 1 --min-path-utilization 0.95` requires 95% of each selected path's configured rate in every second and direction. The
 runner reads the selected TBF counters concurrently and records monotonic
 timestamps immediately before and after each path's `tc` query. It also
 records when it starts and finishes releasing both workload processes.
@@ -299,9 +314,7 @@ missing samples and queries outside the timing tolerance fail the gate.
 Historical files with only batch timestamps still yield diagnostic Mbps
 and window counts. Their lack of per-path timing evidence prevents a
 verified pass.
-A path missing its counter in any window also fails. The runner exits
-with a nonzero status on failure. `six-flow-integrity.json` records
-`integrity_passed`, the `performance` report, and overall `passed`.
+A path missing its counter in any window also fails. The runner exits with a nonzero status on failure. In the v2.1.10.4 fixture (`9b8341ca`), `six-flow-integrity.json` is emitted after endpoint/count/digest/receipt/EOF checks and records the verified directional `flows`, optional `performance`, and overall `passed`; there is no separate top-level `integrity_passed` field at this revision. A fresh completed report can therefore record intact flows but fail the performance gate. Check the per-flow receipts, errors, actual candidate SHA and runner exit; on an earlier failure inspect endpoint logs and raw reports rather than assuming a missing field or report proves any pass.
 The performance report identifies failed seconds per path, numbered from 1.
 Each direction counts a second in `valid_windows` when every selected path
 has a verified counter delta and timing interval, including seconds below target.

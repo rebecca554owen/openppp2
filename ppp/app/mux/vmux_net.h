@@ -718,8 +718,6 @@ namespace vmux {
         void                                                                        finish_tx_completion(const tx_completion_ptr& completion, bool successed) noexcept;
         /** @brief Finish a detached completion list without holding VMUX state locks. */
         static void                                                                 finish_tx_completions(tx_completion_list& completions, bool successed) noexcept;
-        /** @brief Fail every accepted TX completion that has not finished yet. */
-        void                                                                        fail_pending_tx_completions() noexcept;
         /** @brief Begin terminal close once and fail outstanding user completions. */
         bool                                                                        begin_close() noexcept;
         /** @brief True once external close has prevented new work from registering. */

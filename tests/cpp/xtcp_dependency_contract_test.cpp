@@ -21,7 +21,9 @@ int failures = 0;
 void TestVersionContract() {
     const char* version = xtcp::Version();
     CHECK(nullptr != version);
-    CHECK(0 == std::strcmp(XTCP_VERSION, version));
+    if (version != nullptr) {
+        CHECK(0 == std::strcmp(XTCP_VERSION, version));
+    }
 }
 
 void TestMempoolLifecycle() {

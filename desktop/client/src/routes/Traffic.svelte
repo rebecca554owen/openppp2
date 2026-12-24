@@ -51,7 +51,7 @@
   $: udpCount = Number.isFinite(metrics.udpCount) ? metrics.udpCount : (Number.isFinite(snapshot.aggregate?.udpCount) ? snapshot.aggregate.udpCount : null)
   $: processRanking = rankProcesses(flowRows)
   $: policyRanking = rankPolicies(flowRows)
-  $: flowTotal = processRanking.reduce((sum, row) => sum + row.bytes, 0)
+  $: flowRateTotal = processRanking.reduce((sum, row) => sum + row.down + row.up, 0)
   $: lastSample = Number.isFinite(metrics.sampledAt) ? new Date(metrics.sampledAt).toLocaleTimeString('zh-CN', { hour12: false }) : '—'
 
   function effectiveRate(history, key, fallbackMBps) {
@@ -195,8 +195,8 @@
         <div class="ranking-list">
           {#each processRanking.slice(0, 8) as row}
             <div class="rank-row">
-              <div class="rank-label"><strong title={row.process}>{row.process}</strong><span class="mono">{formatBytes(row.down + row.up)}</span></div>
-              <div class="bar"><span style={`width:${ratio(row.down + row.up, flowTotal)}%`}></span></div>
+              <div class="rank-label"><strong title={row.process}>{row.process}</strong><span class="mono">{formatRateMBps(row.down + row.up)}</span></div>
+              <div class="bar"><span style={`width:${ratio(row.down + row.up, flowRateTotal)}%`}></span></div>
               <div class="rank-meta"><span>↓ {formatRateMBps(row.down)}</span><span>↑ {formatRateMBps(row.up)}</span><span>{row.connections} {$t('conn.', '连接')}</span></div>
             </div>
           {/each}
@@ -216,9 +216,9 @@
         <div class="policy-list">
           {#each policyRanking as row}
             <div class="policy-row">
-              <div class="policy-label"><span class:proxy={policyClass(row.policy) === 'proxy'} class:direct={policyClass(row.policy) === 'direct'} class:reject={policyClass(row.policy) === 'reject'} class="policy-dot"></span><strong>{row.policy}</strong><span class="mono">{ratio(row.down + row.up, flowTotal).toFixed(0)}%</span></div>
-              <div class="bar policy-bar"><span class:proxy={policyClass(row.policy) === 'proxy'} class:direct={policyClass(row.policy) === 'direct'} class:reject={policyClass(row.policy) === 'reject'} style={`width:${ratio(row.down + row.up, flowTotal)}%`}></span></div>
-              <div class="rank-meta"><span>{row.connections} {$t('conn.', '连接')}</span><span class="mono">{formatBytes(row.down + row.up)}</span></div>
+              <div class="policy-label"><span class:proxy={policyClass(row.policy) === 'proxy'} class:direct={policyClass(row.policy) === 'direct'} class:reject={policyClass(row.policy) === 'reject'} class="policy-dot"></span><strong>{row.policy}</strong><span class="mono">{ratio(row.down + row.up, flowRateTotal).toFixed(0)}%</span></div>
+              <div class="bar policy-bar"><span class:proxy={policyClass(row.policy) === 'proxy'} class:direct={policyClass(row.policy) === 'direct'} class:reject={policyClass(row.policy) === 'reject'} style={`width:${ratio(row.down + row.up, flowRateTotal)}%`}></span></div>
+              <div class="rank-meta"><span>{row.connections} {$t('conn.', '连接')}</span><span class="mono">{formatRateMBps(row.down + row.up)}</span></div>
             </div>
           {/each}
         </div>

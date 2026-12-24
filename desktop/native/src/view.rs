@@ -197,7 +197,6 @@ impl View {
         let status = crate::i18n::status(&c.status, en);
         w.set_status(status.into());
         w.set_connected(c.status == "connected");
-        w.set_zoomed(w.window().is_maximized());
         w.set_primary(
             (if c.recovery_pending {
                 "Retry"

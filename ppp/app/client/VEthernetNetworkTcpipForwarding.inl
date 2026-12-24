@@ -50,10 +50,6 @@ namespace ppp {
                         Finalize();
                     }
 
-                    virtual void Dispose() noexcept override {
-                        RinetdConnection::Dispose();
-                    }
-
                     virtual void Update() noexcept override {
                         std::shared_ptr<TReference> owner = owner_;
                         if (NULLPTR != owner) {

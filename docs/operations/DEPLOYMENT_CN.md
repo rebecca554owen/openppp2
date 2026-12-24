@@ -20,7 +20,7 @@
 
 | 项目 | 要求 |
 |---|---|
-| 权限 | 服务端和 TUN 客户端必须以管理员 / root 运行（代理模式除外），否则启动报 `AppPrivilegeRequired`。 |
+| 权限 | 原生服务端和 `--mode=client` 必须以管理员 / root 运行，否则启动报 `AppPrivilegeRequired`。独立的 `--mode=proxy` 角色见[代理模式](../guides/PROXY_MODE_CN.md)。 |
 | 配置 | 用 `--config=<绝对路径>` 显式指定；`key` 块写全且 `"plaintext": false`；每台客户端 `client.guid` 不同。 |
 | 端口 | 服务器防火墙 / 安全组放行 `tcp.listen.port`，以及启用了的 `websocket.listen.ws/wss`、`udp.listen.port`、`cdn`。 |
 | 驱动 | Linux 有 `/dev/net/tun`；Windows 保留发行包中的 `Driver\` 目录。 |

@@ -87,7 +87,7 @@ void ErrorsAndSnapshot() {
     Require(duplicate.Ok() && duplicate.snapshot->RuleCount() == 1 && Has(duplicate, "duplicate_rule"), "Identical duplicate dedup warning");
     auto prior = duplicate.snapshot;
     auto candidate = PolicyCompiler::Compile(Source("[direct]\nregexp:[\n"));
-    if (candidate.Ok()) prior = candidate.snapshot;
+    Require(!candidate.Ok(), "Invalid candidate must not publish a snapshot");
     Require(PolicyEvaluator::Evaluate(*prior, "duplicate.test").action == PolicyAction::Direct, "Failed candidate cannot replace prior immutable snapshot");
     auto source = Source("[direct]\nexample.test\n");
     auto stable = Compile(source); source.rules_text.clear(); source.resolvers.clear();

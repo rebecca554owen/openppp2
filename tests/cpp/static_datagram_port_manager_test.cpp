@@ -158,3 +158,19 @@ BOOST_AUTO_TEST_CASE(concurrent_get_or_add_release_tick_no_uaf) {
 
     BOOST_TEST(ops.load() == 8000);   // both adders completed without a crash under ASan
 }
+
+BOOST_AUTO_TEST_CASE(stale_finalize_does_not_remove_replacement_or_repost_dispose) {
+    spy_ns::StaticDatagramPortSpyInstance().Reset();
+    udp_server::StaticDatagramPortManager m(MakeFilledPorts());
+    const auto previous = m.GetOrAddDatagramPort(7, 0x0A000002, 6000);
+    BOOST_REQUIRE(previous);
+    BOOST_REQUIRE(m.ReleaseDatagramPort(7) == previous);
+    const auto winner = m.GetOrAddDatagramPort(7, 0x0A000002, 6000);
+    BOOST_REQUIRE(winner && winner != previous);
+    BOOST_TEST((m.ReleaseDatagramPort(7, previous.get()) == nullptr));
+    BOOST_TEST((m.GetOrAddDatagramPort(7, 0x0A000002, 6000) == winner));
+    BOOST_TEST(spy_ns::StaticDatagramPortSpyInstance().dispose == 1);
+    BOOST_TEST((m.ReleaseDatagramPort(7, winner.get()) == winner));
+    BOOST_TEST(spy_ns::StaticDatagramPortSpyInstance().dispose == 1);
+    BOOST_TEST((m.ReleaseDatagramPort(7, winner.get()) == nullptr));
+}

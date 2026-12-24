@@ -5,7 +5,7 @@
 > 上一层索引：[历史归档](../README_CN.md)
 > English: [Archived Audits](README.md)
 
-以下报告记录历史审查范围、发现和治理决策，是证据而非当前安全结论或修复计划。当前行为请看[架构](../../architecture/README_CN.md)和[参考手册](../../reference/README_CN.md)；当前运维和事故请看[运维](../../operations/README_CN.md)；当前验证请看[测试证据](../../testing/DNS_ROUTING_POLICY_LINUX_LIVE_CN.md)。
+以下报告记录历史审查范围、发现和治理决策，是证据而非当前安全结论或修复计划。当前行为请看[架构](../../architecture/README_CN.md)和[参考手册](../../reference/README_CN.md)；当前运维和事故请看[运维](../../operations/README_CN.md)；当前验证请看[测试证据索引](../../testing/README_CN.md)。
 
 ## 运行时、网络与命令路径
 

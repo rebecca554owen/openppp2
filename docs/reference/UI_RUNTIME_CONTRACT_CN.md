@@ -27,8 +27,9 @@
 
 ## 可选字段与前向兼容
 
-其余 snapshot 字段对原生解析器均为可选。未知的可选根字段，以及
-`traffic` 或 `last_error` 内的未知字段会被忽略。可选字段缺失或类型错误时，读取方使用默认值；只要必填字段有效，不能因此使 payload 解码失败。
+其余 snapshot 字段对原生解析器为可选。未知根字段及 `traffic`、`last_error` 内的
+未知字段会被忽略。许多可选标量缺失或类型错误时使用读取方默认值，但并非所有可选字段
+如此：若存在 `multipath`，其嵌套结构必须通过原生校验，否则整个 snapshot 解码失败。
 
 重要字段形态和归属：
 
@@ -37,7 +38,7 @@
 | `capabilities` | JSON 字符串数组，不是对象。 |
 | `role`、`server`、`transport` | 可选的运行时身份字符串。 |
 | `requested_mux_mode`、`effective_mux_mode`、`mux_receiver_ordering`、`mux_fallback_reason`、`mux_active_links` | 可选的 MUX 状态和展示信息。 |
-| `mux_scheduler`、`mux_pool_policy`、`mux_turbo` | 当前原生序列化器的扩展字段；作为未知可选 v1 key 被兼容。 |
+| `mux_scheduler`、`mux_pool_policy`、`mux_turbo` | 当前 C++ 解析器识别的可选 MUX 字段；旧消费者可忽略未知 v1 key。 |
 | `p2p_state`、`effective_path` | 序列化器从 `p2p_state` 推导 `effective_path`；它不是权威输入。 |
 | `traffic`、`connected_monotonic_ms` | 可选的累计流量和 connected 时间区间数据。 |
 | `last_error` | 可选的、由生产者填写的诊断载荷。 |

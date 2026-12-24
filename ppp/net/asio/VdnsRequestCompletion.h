@@ -10,7 +10,8 @@ enum class VdnsRequestCompletionState : std::uint8_t {
     Pending,
     Finished,
     TimedOut,
-    Cancelled
+    Cancelled,
+    ReceiveFailed
 };
 
 /**

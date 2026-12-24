@@ -564,20 +564,6 @@ bool WintunAdapter::Start() noexcept {
     std::shared_ptr<WintunAdapter> self;
     try {
         self = shared_from_this();
-    }
-    catch (...) {
-        {
-            std::lock_guard<std::mutex> lock(lifecycle_mutex_);
-            receive_active_ = false;
-            stop_requested_ = true;
-            lifecycle_cv_.notify_all();
-        }
-        ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::RuntimeThreadStartFailed);
-        Finalize();
-        return false;
-    }
-
-    try {
         std::thread([self]() noexcept {
             ppp::SetThreadPriorityToMaxLevel();
             ppp::SetThreadName("wintun");
@@ -600,7 +586,6 @@ bool WintunAdapter::Start() noexcept {
 }
 
 void WintunAdapter::Stop() noexcept {
-    HANDLE quit_event = NULL;
     bool receive_thread = false;
     {
         std::lock_guard<std::mutex> lock(lifecycle_mutex_);
@@ -608,12 +593,10 @@ void WintunAdapter::Stop() noexcept {
             return;
         }
         stop_requested_ = true;
-        quit_event = quit_event_;
         receive_thread = receive_active_ && receive_thread_id_ == std::this_thread::get_id();
-    }
-
-    if (quit_event) {
-        SetEvent(quit_event);
+        if (quit_event_) {
+            SetEvent(quit_event_);
+        }
     }
 
     Finalize();

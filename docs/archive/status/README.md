@@ -5,7 +5,7 @@
 > Parent index: [Archive](../README.md)
 > Language peer: [中文](README_CN.md)
 
-These records capture historical execution state, validation scenarios, and defect follow-up. They are time-bound evidence, not a live health dashboard. For current runtime facts use [Architecture](../../architecture/README.md) and [Reference](../../reference/README.md); for current checks use [Testing evidence](../../testing/DNS_ROUTING_POLICY_LINUX_LIVE_CN.md); for action and incident guidance use [Operations](../../operations/README.md).
+These records capture historical execution state, validation scenarios, and defect follow-up. They are time-bound evidence, not a live health dashboard. For current runtime facts use [Architecture](../../architecture/README.md) and [Reference](../../reference/README.md); for current checks use [Testing evidence index](../../testing/README.md); for action and incident guidance use [Operations](../../operations/README.md).
 
 ## Runtime, UI, and platform execution
 

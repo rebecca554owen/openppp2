@@ -29,10 +29,11 @@ An unsupported version or an unrecognized phase string also fails decoding.
 
 ## Optional fields and forward compatibility
 
-All other snapshot fields are optional to the native parser. Unknown optional
-root fields and unknown fields inside `traffic` or `last_error` are ignored.
-Absent or wrongly typed optional values fall back to their reader defaults;
-they do not make an otherwise valid required-field payload fail.
+Other snapshot fields are optional to the native parser. Unknown root fields
+and unknown fields inside `traffic` or `last_error` are ignored. Many optional
+scalar values fall back to reader defaults when absent or wrongly typed. This
+is not a blanket rule: a present `multipath` object must pass its nested native
+validation, or the entire snapshot decode fails.
 
 Important shapes and ownership:
 
@@ -41,7 +42,7 @@ Important shapes and ownership:
 | `capabilities` | JSON array of strings, not an object. |
 | `role`, `server`, `transport` | Optional runtime identity strings. |
 | `requested_mux_mode`, `effective_mux_mode`, `mux_receiver_ordering`, `mux_fallback_reason`, `mux_active_links` | Optional MUX state and presentation. |
-| `mux_scheduler`, `mux_pool_policy`, `mux_turbo` | Current native serializer extensions; tolerated as unknown optional v1 keys. |
+| `mux_scheduler`, `mux_pool_policy`, `mux_turbo` | Optional native MUX fields parsed by current C++; older consumers can ignore unknown v1 keys. |
 | `p2p_state`, `effective_path` | `effective_path` is derived from `p2p_state` by serializers and is not authoritative input. |
 | `traffic`, `connected_monotonic_ms` | Optional cumulative traffic and connected-interval data. |
 | `last_error` | Optional producer-provided diagnostic payload. |

@@ -396,7 +396,6 @@ namespace ppp {
                     fclose(f);
                 }
 
-                flush_scheduled_ = false;
                 pending_lines_.clear();
                 log_file_size_ = 0;
                 log_file_day_key_ = -1;

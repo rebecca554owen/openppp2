@@ -56,8 +56,8 @@ The client advertises capability bit `0x20`; the server echoes it only if offere
 ## Receive backpressure
 
 Reorder caps (`mux.flow.reorder.bytes`, `mux.flow.session_reorder.bytes`) are
-soft, and default to at least the matching send windows (8 MiB per flow,
-32 MiB per session): out-of-order frames are selectively ACKed, so the sender
+soft. Their omitted-value defaults are at least the corresponding omitted-value send windows;
+see the [MUX configuration fields](configuration/mux.md#flowsession_reorderbytes). Explicit configuration may override those values. Out-of-order frames are selectively ACKed, so the sender
 keeps sending while a gap persists and a smaller receive budget resets flows. When buffering an out-of-order frame would exceed a cap, the receiver
 still buffers it but stops reading the carrier that delivered it, so that
 carrier's TCP flow control throttles the sender until the lagging frame
@@ -113,7 +113,7 @@ true) / `mux.fec.enabled` (default false), and the server intersects both ends
 and echoes the authoritative result. Reliability runs in both compat and
 flow_v2: the receiver cumulatively reports received ranges per sequence space
 (global under compat, per-flow DSN under flow_v2), and the sender keeps
-unacked frames in a retransmit buffer whose cap (32 MiB default) is a send
+unacked frames in a retransmit buffer whose cap is a send
 window (see below). Carriers are
 reliable streams, so by default a frame is re-sent only when its carrier
 exits: every unacked frame last written to that carrier is re-injected with
@@ -139,8 +139,8 @@ Unacked bytes are roughly BDP plus the carriers' kernel send buffers, so a
 fast, high-RTT path can legitimately hold more than the retransmit cap in
 flight. The caps are therefore send windows checked before a frame leaves the
 DRR queue, not terminal limits: the session window is
-`mux.reliability.rtx.bytes` (32 MiB) and, under flow_v2, each flow also has
-`mux.reliability.rtx.flow_bytes` (8 MiB). Throughput is bounded by window / RTT
+`mux.reliability.rtx.bytes` and, under flow_v2, each flow also has
+`mux.reliability.rtx.flow_bytes`; see [field defaults](configuration/mux.md#reliabilityrtxbytes). Throughput is bounded by window / RTT
 (a field test with the former 8 MiB / 2 MiB sat at ~165 Mbps per flow and
 ~516 Mbps for 8 flows). A frame that would cross either window
 stays queued and its flow is parked off the DRR ring, so other flows keep
@@ -174,7 +174,7 @@ and operators must inspect both `effective_mode` and `receiver_ordering`.
 
 ## Rollout evidence required for a default change
 
-The harness and parser in `benchmarks/vmux/` define a rollout gate. Qualifying
+The harness and parser in `benchmarks/vmux/` define a default-change rollout gate. Its relative single-flow comparison is distinct from [#156 three-path absolute wire-rate acceptance](../../tests/integration/multipath/README.md#strict-three-path-performance); passing either does not substitute for the other. Qualifying
 results require, at minimum:
 
 - physical Linux x86-64 (not WSL) and physical Android or iOS client evidence;

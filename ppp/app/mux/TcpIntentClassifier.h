@@ -83,7 +83,6 @@ private:
     TcpIntentResult result_;
     bool has_first_tick_ = false;
     std::uint64_t first_tick_ = 0;
-    std::uint64_t last_tick_ = 0;
     std::uint64_t bytes_ = 0;
     std::uint64_t outbound_bytes_ = 0;
     std::uint64_t inbound_bytes_ = 0;

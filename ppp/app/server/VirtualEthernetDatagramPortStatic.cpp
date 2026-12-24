@@ -79,7 +79,7 @@ namespace ppp {
                 Socket::Closesocket(socket_);
                 disposed_ = true; 
 
-                exchanger_->StaticEchoReleasePort(source_ip_, source_port_);
+                exchanger_->StaticEchoReleasePort(source_ip_, source_port_, this);
             }
 
             /**

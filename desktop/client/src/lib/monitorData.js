@@ -291,6 +291,23 @@ export function buildSparklinePath(values, width = 180, height = 34) {
   return { linePath: pathForPoints(points), areaPath: pathForPoints(points, true) }
 }
 
+export function isKnownGrade(grade) {
+  return !!grade && grade !== 'Unknown' && grade !== '—'
+}
+
+export function gradeLabel(grade, translate) {
+  if (!isKnownGrade(grade)) return ''
+  return ({
+    Excellent: translate('Excellent', '极好'),
+    Outstanding: translate('Outstanding', '优秀'),
+    Good: translate('Good', '良好'),
+    Average: translate('Average', '一般'),
+    Poor: translate('Poor', '很差'),
+    Terrible: translate('Terrible', '极差'),
+    Unusable: translate('Unusable', '不可用'),
+  })[grade] || grade
+}
+
 export function formatRateMBps(bytesPerSec) {
   const amount = Number(bytesPerSec)
   if (!Number.isFinite(amount) || amount <= 0) return '0 B/s'

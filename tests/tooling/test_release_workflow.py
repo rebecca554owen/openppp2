@@ -22,7 +22,6 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "build-go-guardian.yml",
             "test.yml",
             "docs.yml",
-            "test-linux-coverage.yml",
         ):
             self.assertIn(f'"{workflow}"', self.workflow)
 
@@ -31,6 +30,10 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("--json headSha,conclusion", self.workflow)
         self.assertIn('"$conclusion" != "success"', self.workflow)
         self.assertNotIn("--status=success", self.workflow)
+        self.assertIn('"$artifact_dir/proxy-unit-coverage/summary.txt"', self.workflow)
+        linux = (ROOT / ".github/workflows/build-linux-amd64.yml").read_text(encoding="utf-8")
+        self.assertIn("bash scripts/coverage.sh", linux)
+        self.assertIn("name: proxy-unit-coverage", linux)
 
     def test_build_downloads_require_nonempty_packages_and_android_apk(self):
         self.assertIn('gh run download "$run_id" --dir "$artifact_dir"', self.workflow)

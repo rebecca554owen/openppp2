@@ -10,8 +10,7 @@
 > Type: Governance
 > Last verified: 8c8a888
 
-Stable references belong in `docs/README.md` and normally have an English/Chinese pair. Narrow designs, audits,
-migration plans, and governance decisions belong in their specialized sections.
+Stable references should be reachable from the task/category indexes under `docs/README.md` and normally have an English/Chinese pair. Narrow designs, audits, migration plans, and governance decisions belong in their specialized sections; the public site is the explicitly selected handbook subset (see [site build](../development/DOCS_SITE.md)).
 
 Governed documents start with:
 

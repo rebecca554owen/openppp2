@@ -1,4 +1,3 @@
-import MobileCoreServices
 import UIKit
 import UniformTypeIdentifiers
 
@@ -10,20 +9,13 @@ final class ProfileDocumentPicker: NSObject {
         case failed(Error)
     }
 
-    private weak var presenter: UIViewController?
     private var onEvent: ((Event) -> Void)?
     private var temporaryExportURL: URL?
 
     func presentImport(from presenter: UIViewController, onEvent: @escaping (Event) -> Void) {
-        self.presenter = presenter
         self.onEvent = onEvent
 
-        let picker: UIDocumentPickerViewController
-        if #available(iOS 14.0, *) {
-            picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json], asCopy: true)
-        } else {
-            picker = UIDocumentPickerViewController(documentTypes: [kUTTypeJSON as String], in: .import)
-        }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json], asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = false
         presenter.present(picker, animated: true)
@@ -35,7 +27,6 @@ final class ProfileDocumentPicker: NSObject {
         from presenter: UIViewController,
         onEvent: @escaping (Event) -> Void
     ) {
-        self.presenter = presenter
         self.onEvent = onEvent
 
         let directory = FileManager.default.temporaryDirectory

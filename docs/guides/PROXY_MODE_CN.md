@@ -43,7 +43,7 @@ curl -x http://127.0.0.1:8080 https://example.com
 | 命令行 | `--mode=proxy` |
 | 配置文件 | `"client": { "proxy-only": true }`，然后用 `--mode=client` 启动 |
 
-两者效果相同。
+两者都选择 proxy-only 客户端运行时，但配置标志不改变进程角色。只有实际 `--mode=proxy` 不经过常规管理员/root 启动检查；`--mode=client` 仍执行该检查及 Windows 客户端预检。
 
 ## 4. 监听地址和端口
 

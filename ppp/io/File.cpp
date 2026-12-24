@@ -302,7 +302,10 @@ namespace ppp {
                     return ppp::diagnostics::SetLastError(ppp::diagnostics::ErrorCode::FileReadFailed, std::shared_ptr<Byte>());
                 }
 
-                stream_.Write(buff_, 0, count_);
+                if (!stream_.Write(buff_, 0, count_)) {
+                    fclose(file_);
+                    return ppp::diagnostics::SetLastError(ppp::diagnostics::ErrorCode::FileReadFailed, std::shared_ptr<Byte>());
+                }
             }
 
             fclose(file_);

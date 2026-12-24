@@ -29,22 +29,6 @@
 
 #if defined(_ANDROID)
 #include <android/OpenPPP2VpnProtectBridge.h>
-#include <android/log.h>
-
-static bool AndroidDnsRedirectTraceEnabled() noexcept {
-#ifdef NDEBUG
-    return false;
-#else
-    return true;
-#endif
-}
-
-#define ANDROID_DNS_REDIRECT_TRACE(...) \
-    do { \
-        if (AndroidDnsRedirectTraceEnabled()) { \
-            __android_log_print(ANDROID_LOG_INFO, "openppp2", __VA_ARGS__); \
-        } \
-    } while (0)
 #endif
 
 #include <common/dnslib/message.h>

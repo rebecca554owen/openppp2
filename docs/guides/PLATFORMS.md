@@ -28,7 +28,7 @@ The implementation-level platform abstraction is described in [Platform integrat
 
 ## 2. Linux
 
-- **Privileges:** TUN client and server need root or `CAP_NET_ADMIN` and a usable `/dev/net/tun` (map it explicitly in containers). Proxy mode needs neither.
+- **Privileges:** Native `--mode=client` and server require root at startup; the POSIX check does not accept a non-root process with only `CAP_NET_ADMIN`. A TUN client or an IPv6 transit server requires usable `/dev/net/tun` (map it explicitly in containers). See [proxy mode](PROXY_MODE.md) for the distinct proxy process role.
 - **Default adapter name:** `ppp` (change with `--tun=<name>`).
 - **Production build profiles:** `openppp2-linux-amd64.zip` is the generic
   compatibility build with XTCP enabled and io_uring, SYSNAT, and SIMD disabled.

@@ -32,6 +32,14 @@ ClientFrpRegistry::MappingPortPtr ClientFrpRegistry::Remove(
     return MappingPort::DeleteMappingPort(mappings_, in, tcp, remote_port);
 }
 
+ClientFrpRegistry::MappingPortPtr ClientFrpRegistry::Remove(
+    bool in, bool tcp, int remote_port, const MappingPortPtr& expected) noexcept {
+    if (!expected) return {};
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (MappingPort::FindMappingPort(mappings_, in, tcp, remote_port) != expected) return {};
+    return MappingPort::DeleteMappingPort(mappings_, in, tcp, remote_port);
+}
+
 void ClientFrpRegistry::Tick(std::uint64_t now) noexcept {
     ppp::vector<std::pair<std::uint32_t, MappingPortPtr>> candidates;
     ppp::vector<std::pair<std::uint32_t, MappingPortPtr>> stale;

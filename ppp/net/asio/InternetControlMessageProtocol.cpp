@@ -453,9 +453,13 @@ namespace ppp {
                     frame->Sequence = (UInt16)(identification_nat);
 
                     const std::shared_ptr<IPFrame> packet_nat = frame->ToIp(allocator);
-                    const std::shared_ptr<BufferSegment> messages_nat = packet_nat->Payload;
                     frame->Identification = copys[0];
                     frame->Sequence = copys[1];
+                    if (!packet_nat) {
+                        context->socket_ = socket;
+                        return false; // Existing context destructor closes socket and releases its ID.
+                    }
+                    const std::shared_ptr<BufferSegment> messages_nat = packet_nat->Payload;
 
                     boost::asio::ip::udp::endpoint remoteEP = IPEndPoint::WrapAddressV4<boost::asio::ip::udp>(packet->Destination, IPEndPoint::MaxPort);
                     socket->send_to(boost::asio::buffer(messages_nat->Buffer.get(), messages_nat->Length), remoteEP,

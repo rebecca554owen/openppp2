@@ -43,7 +43,7 @@ idle → starting → preparing_host → connecting → handshaking → applying
 
 | Stuck at / symptom | Check first |
 |---|---|
-| Exits immediately | The error name on stderr. Common: `AppPrivilegeRequired` (non-proxy modes need administrator / root, **the server too**), `AppAlreadyRunning` (an instance with the same mode and configuration file is running), `ConfigFileNotFound` / `ConfigLoadFailed` (path or JSON error), IPv6 unsupported on the platform |
+| Exits immediately | The error name on stderr. Common: `AppPrivilegeRequired` (native server and `--mode=client` need administrator / root, even with the proxy-only config flag), `AppAlreadyRunning` (an instance with the same mode and configuration file is running), `ConfigFileNotFound` / `ConfigLoadFailed` (path or JSON error), IPv6 unsupported on the platform |
 | `preparing_host` | Virtual adapter driver (Windows Wintun / TAP, Linux `/dev/net/tun`); adapter name conflicts |
 | `connecting` | `client.server` address, port, prefix; server firewall; `client.server-proxy`; reachability (`nc -vz SERVER PORT`) |
 | `handshaking` | Identical `key` on both sides; WS / WSS domain, path, certificates; `transport-auth` configured on both sides |

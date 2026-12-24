@@ -2136,19 +2136,14 @@ ppp::function has a deep destructor recursion known crash."
 > - **ITransmissionQoS**：确认 mutex-protected 假设成立。所有 `disposed_` 读写在 `syncobj_` 锁内；`bandwidth_`/`traffic_` 已是 `std::atomic`。
 > - **Timer**：确认当前 executor-confined 假设成立。`_disposed_` 读写均在 executor 线程上；跨线程 `Dispose()` 是允许路径，会 post 回 executor 执行 `Finalize()`；`tick_event_guard_`（`std::atomic<bool>`）是独立的回调许可开关。
 > - **风格检查**：未发现隐式 atomic bool 读取风格问题（不同于 P1-3 WebSocket 案例）。
-> - **治理文档**：复核结论和后续触发条件已记录在 `docs/p2-governance-decisions-cn.md`。
+> - **治理文档**：复核结论和后续触发条件已记录在 [P2-16 治理决策](p2-governance-decisions-cn.md#p2-16-disposefinalize-分级治理尾项复核)（原路径曾在 `docs/` 下）。
 > - 不改变行为、不改变 public API、不原子化。
 >
 > **仍不宣称全仓 Dispose/Finalize 已完成。** 当前 P0/P1/P2 分级治理已覆盖所有已知候选类。后续触发条件见下方。
 
 **后续触发条件（P2-16 前置条件变更时重新评估）：**
 
-| 触发条件 | 影响类 | 动作 |
-|---|---|---|
-| `InternetControlMessageProtocol::Echo()` 被从非 executor 线程调用 | InternetControlMessageProtocol | 升级 `disposed_` 为 `std::atomic_bool` |
-| `ITransmissionQoS` 的 `disposed_` 出现锁外读写路径 | ITransmissionQoS | 升级 `disposed_` 为 `std::atomic_bool` 或将锁外路径纳入锁保护 |
-| `Timer` 被跨线程直接调用 `Start()`/`Stop()`/mutating setter，或析构路径不再满足 executor 生命周期约束 | Timer | 重新评估并按需升级 `_disposed_` 为 `std::atomic_bool` |
-| 新增使用 `disposed_` + `Finalize()` 模式的类 | 新类 | 按 §15.1–§15.3 分级评估 |
+触发条件原表保存在同一历史复核对应的 [P2-16 治理决策](p2-governance-decisions-cn.md#p2-16-disposefinalize-分级治理尾项复核) 中（见该节「后续触发条件」）。复核日期和本页的独立审计结论不变。
 
 ---
 

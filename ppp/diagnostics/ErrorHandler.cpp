@@ -51,11 +51,6 @@ namespace ppp {
             return tls_last_error_code;
         }
 
-        uint64_t& ErrorHandler::ThreadLastErrorTimestamp() noexcept {
-            static thread_local uint64_t tls_last_error_timestamp = 0;
-            return tls_last_error_timestamp;
-        }
-
         ErrorHandler& ErrorHandler::GetDefault() noexcept {
             static ErrorHandler default_error_handler;
 
@@ -76,12 +71,11 @@ namespace ppp {
 
         ErrorCode ErrorHandler::SetLastErrorCode(ErrorCode code) noexcept {
             ErrorCode& tls_last_error_code = ThreadLastErrorCode();
-            uint64_t&  tls_last_error_timestamp = ThreadLastErrorTimestamp();
 
             tls_last_error_code = code;
-            tls_last_error_timestamp = ppp::threading::Executors::GetTickCount();
+            const uint64_t tick = ppp::threading::Executors::GetTickCount();
             last_error_code_snapshot_.store(static_cast<uint32_t>(code), std::memory_order_relaxed);
-            last_error_timestamp_snapshot_.store(tls_last_error_timestamp, std::memory_order_relaxed);
+            last_error_timestamp_snapshot_.store(tick, std::memory_order_relaxed);
 
             // Prevent recursive callback re-entry from repeatedly redispatching
             // handlers when a handler path calls SetLastErrorCode() again.

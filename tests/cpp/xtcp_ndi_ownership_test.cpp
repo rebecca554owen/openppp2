@@ -76,9 +76,8 @@ void TestRejectedTxRetainsOwnership() {
     CHECK(!backend.Tx(std::move(packet)));
     CHECK(1 == backend.Attempts());
     CHECK(0 == backend.AcceptedCount());
-    CHECK(!packet.owned.IsEmpty());
-    CHECK(original == packet.owned.Data());
-    CHECK(0x11 == packet.owned.Data()[0]);
+    CHECK(!packet.owned.IsEmpty() && original == packet.owned.Data() &&
+          0x11 == packet.owned.Data()[0]);
 }
 
 void TestAcceptedTxConsumesOwnership() {
@@ -88,8 +87,7 @@ void TestAcceptedTxConsumesOwnership() {
     CHECK(backend.Tx(std::move(packet)));
     CHECK(packet.owned.IsEmpty());
     CHECK(1 == backend.AcceptedCount());
-    CHECK(!backend.Accepted(0).IsEmpty());
-    CHECK(0x22 == backend.Accepted(0).Data()[0]);
+    CHECK(!backend.Accepted(0).IsEmpty() && 0x22 == backend.Accepted(0).Data()[0]);
 }
 
 void TestBatchConsumesAcceptedPrefixOnly() {
@@ -102,12 +100,10 @@ void TestBatchConsumesAcceptedPrefixOnly() {
     CHECK(3 == backend.Attempts());
     CHECK(packets[0].owned.IsEmpty());
     CHECK(packets[1].owned.IsEmpty());
-    CHECK(!packets[2].owned.IsEmpty());
-    CHECK(!packets[3].owned.IsEmpty());
-    CHECK(0x30 == backend.Accepted(0).Data()[0]);
-    CHECK(0x31 == backend.Accepted(1).Data()[0]);
-    CHECK(0x32 == packets[2].owned.Data()[0]);
-    CHECK(0x33 == packets[3].owned.Data()[0]);
+    CHECK(!backend.Accepted(0).IsEmpty() && 0x30 == backend.Accepted(0).Data()[0]);
+    CHECK(!backend.Accepted(1).IsEmpty() && 0x31 == backend.Accepted(1).Data()[0]);
+    CHECK(!packets[2].owned.IsEmpty() && 0x32 == packets[2].owned.Data()[0]);
+    CHECK(!packets[3].owned.IsEmpty() && 0x33 == packets[3].owned.Data()[0]);
 }
 }  // namespace
 

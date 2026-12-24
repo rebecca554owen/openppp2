@@ -2838,6 +2838,11 @@ socket->send_to(boost::asio::buffer(packet.get(), packet_length), redirectEP,
 
             /** @brief Releases static-echo datagram port by source address and port. */
             bool VirtualEthernetExchanger::StaticEchoReleasePort(uint32_t source_ip, int source_port) noexcept {
+                return StaticEchoReleasePort(source_ip, source_port, nullptr);
+            }
+
+            bool VirtualEthernetExchanger::StaticEchoReleasePort(uint32_t source_ip, int source_port,
+                const VirtualEthernetDatagramPortStatic* expected) noexcept {
                 if (source_port <= IPEndPoint::MinPort || source_port > IPEndPoint::MaxPort) {
                     return false;
                 }
@@ -2847,7 +2852,7 @@ socket->send_to(boost::asio::buffer(packet.get(), packet_length), redirectEP,
                     return false;
                 }
 
-                return NULLPTR != static_datagram_manager_->ReleaseDatagramPort(key);
+                return NULLPTR != static_datagram_manager_->ReleaseDatagramPort(key, expected);
             }
 
             /** @brief Forwards static-echo UDP packet to destination through cached/static port. */

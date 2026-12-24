@@ -182,18 +182,4 @@ inline std::vector<std::string> BuildPeerStatusLines(
     return lines;
 }
 
-inline bool ContainsLine(
-    const std::vector<std::string>& lines,
-    const char* needle) noexcept {
-    if (needle == nullptr) {
-        return false;
-    }
-    for (const std::string& line : lines) {
-        if (line.find(needle) != std::string::npos) {
-            return true;
-        }
-    }
-    return false;
-}
-
 }

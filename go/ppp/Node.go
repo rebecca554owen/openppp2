@@ -8,11 +8,11 @@ import (
 func (my *ManagedServer) server_tick_all_nodes() {
 	// Prepares the register variables that need to be used inside the current function.
 	now := uint32(time.Now().Unix())
-	nodes := my.nodes
 	connections := make([]*io.WebSocket, 0)
 
 	// Check the list of WS links that have timed out and do not receive a heartbeat.
 	my.Lock()
+	nodes := my.nodes
 	for k, v := range nodes {
 		if now >= v.timeout {
 			connections = append(connections, v.ws)

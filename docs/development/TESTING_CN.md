@@ -249,7 +249,7 @@ python3 tools/docs_site.py build
 python3 -m unittest discover -s tests/tooling -v
 ```
 
-`tests/tooling/*` 存放 CI 运行的 Python `unittest` 架构边界、静态接线、文档治理、CI 契约和 runtime 契约检查。
+上面的本地 discover 命令覆盖仓库 `tests/tooling/test_*.py` 测试套件。托管 CI 显式选择一部分并调用 runtime 契约辅助脚本；实际运行项须核对该次 revision 的 workflow 和辅助脚本，不能从本地 discover 命令推断。
 
 ## 其他已提交组件测试
 
@@ -297,6 +297,6 @@ Android、macOS 和 Windows 由各自 workflow 显式传入平台值。Windows M
 
 网络控制面生命周期的合同、Issue 拆分和平台验收边界见[VPN 网络生命周期合同](../architecture/NETWORK_LIFECYCLE_CONTRACT_CN.md)。其中的离线测试和真实系统测试是两种不同证据；通过 CTest 不等于 Windows DNS、路由或代理已在实机恢复。
 
-`.github/workflows/test.yml` 是主单元测试 workflow。它运行独立 C++/覆盖率路径（含 `tools/check_include_boundaries.sh`、`tools/check_vcxproj_sources.sh`、`tools/check_repository_layout.py`、`tools/check_docs.py`、`tests/tooling/*`、`tools/prepare_xtcp.sh` 及上游 XTCP 测试、Linux 命名空间路由/DNS 回滚），独立的完整套件 ThreadSanitizer job、生命周期 sanitizer、P2P v2 隔离 ASan/UBSan、Guardian 和 Go 检查、Desktop Client 前端与 Rust 检查（`desktop-rust` 在 Ubuntu 和 Windows 上运行 `npm ci`、`npm test`、`npm run build` 和 `cargo test --locked`）、Flutter 测试以及 iOS 逻辑测试。
+`.github/workflows/test.yml` 是主单元测试 workflow。它运行独立 C++/覆盖率路径（含 `tools/check_include_boundaries.sh`、`tools/check_vcxproj_sources.sh`、`tools/check_repository_layout.py`、`tools/check_docs.py`、选定的 `tests/tooling` 检查、`tools/prepare_xtcp.sh` 及上游 XTCP 测试、Linux 命名空间路由/DNS 回滚），独立的完整套件 ThreadSanitizer job、生命周期 sanitizer、P2P v2 隔离 ASan/UBSan、Guardian 和 Go 检查、Desktop Client 前端与 Rust 检查（`desktop-rust` 在 Ubuntu 和 Windows 上运行 `npm ci`、`npm test`、`npm run build` 和 `cargo test --locked`）、Flutter 测试以及 iOS 逻辑测试。
 
 原生构建 workflows 与这个单元测试 workflow 分开。宣称某个平台或特性已由 CI 覆盖前，请阅读对应 workflow。

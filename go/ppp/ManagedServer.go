@@ -242,6 +242,8 @@ func (my *ManagedServer) request(w http.ResponseWriter, r *http.Request) {
 }
 
 func (my *ManagedServer) IsDisposed() bool {
+	my.Lock()
+	defer my.Unlock()
 	return my.disposed
 }
 

@@ -59,11 +59,11 @@ namespace ppp {
                  */
                 void VEthernetLocalProxySwitcher::Finalize() noexcept {
                     VEthernetLocalProxyConnectionTable connections;
-                    for (;;) {
+                    {
                         SynchronizedObjectScope scope(syncobj_);
+                        disposed_.store(true, std::memory_order_release);
                         connections = std::move(connections_);
                         connections_.clear();
-                        break;
                     }
 
                     std::shared_ptr<ppp::threading::Timer> timeout = std::move(timeout_);
@@ -77,7 +77,6 @@ namespace ppp {
                         acceptor->Dispose();
                     }
 
-                    disposed_.store(true, std::memory_order_release);
                     ppp::collections::Dictionary::ReleaseAllObjects(connections);
                 }
 
@@ -392,10 +391,19 @@ namespace ppp {
                         return false;
                     }
 
-                    SynchronizedObjectScope scope(syncobj_);
-                    bool added = ppp::collections::Dictionary::TryAdd(connections_, connection.get(), connection);
+                    bool added = false;
+                    bool closing;
+                    {
+                        SynchronizedObjectScope scope(syncobj_);
+                        closing = disposed_.load(std::memory_order_acquire);
+                        if (!closing) {
+                            added = ppp::collections::Dictionary::TryAdd(connections_, connection.get(), connection);
+                        }
+                    }
                     if (!added) {
-                        ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::MappingEntryConflict);
+                        ppp::diagnostics::SetLastErrorCode(closing
+                            ? ppp::diagnostics::ErrorCode::SessionDisposed
+                            : ppp::diagnostics::ErrorCode::MappingEntryConflict);
                     }
 
                     return added;

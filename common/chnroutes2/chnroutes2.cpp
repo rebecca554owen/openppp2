@@ -671,13 +671,12 @@ bool chnroutes2_saveiplist(const ppp::string& path_, const ppp::set<ppp::string>
         return false;
     }
 
-    bool n_ = false;
     ppp::string data_ = chnroutes2_toiplist(ips_);
 
-    fwrite(data_.data(), data_.size(), 1, file_);
-    fflush(file_);
-    fclose(file_);
-    return true;
+    const bool wrote = data_.empty() || fwrite(data_.data(), 1, data_.size(), file_) == data_.size();
+    const bool flushed = fflush(file_) == 0;
+    const bool closed = fclose(file_) == 0;
+    return wrote && flushed && closed;
 }
 
 void chnroutes2_getiplist_async(const ppp::function<void(ppp::string&)>& cb) noexcept(false) {

@@ -37,7 +37,7 @@ idle → starting → preparing_host → connecting → handshaking → applying
 
 | 卡在 / 现象 | 先查 |
 |---|---|
-| 启动即退出 | stderr 的错误名称。常见：`AppPrivilegeRequired`（非代理模式需要管理员 / root，**服务端也需要**）、`AppAlreadyRunning`（同一模式、同一配置文件已有实例在运行）、`ConfigFileNotFound` / `ConfigLoadFailed`（路径或 JSON 错误）、IPv6 平台不支持 |
+| 启动即退出 | stderr 的错误名称。常见：`AppPrivilegeRequired`（原生服务端与 `--mode=client` 需要管理员 / root，即使配置了 proxy-only）、`AppAlreadyRunning`（同一模式、同一配置文件已有实例在运行）、`ConfigFileNotFound` / `ConfigLoadFailed`（路径或 JSON 错误）、IPv6 平台不支持 |
 | `preparing_host` | 虚拟网卡驱动（Windows Wintun / TAP，Linux `/dev/net/tun`）；网卡名是否冲突 |
 | `connecting` | `client.server` 地址、端口和前缀；服务器防火墙；`client.server-proxy`；本机能否访问服务器（`nc -vz 服务器 端口`） |
 | `handshaking` | 两端 `key` 是否完全一致；WS / WSS 的域名、路径、证书；`transport-auth` 是否两端都配置 |

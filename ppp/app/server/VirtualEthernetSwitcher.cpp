@@ -5246,21 +5246,6 @@ namespace ppp {
                 }
              }
 
-            /**
-             * @brief Closes and clears all active TCP acceptors.
-             */
-            void VirtualEthernetSwitcher::CloseAllAcceptors() noexcept {
-                for (int i = NetworkAcceptorCategories_Min; i < NetworkAcceptorCategories_Max; i++) {
-                    std::shared_ptr<boost::asio::ip::tcp::acceptor>& acceptor = acceptors_[i];
-                    std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor_copy = std::move(acceptor);
-                    if (NULLPTR == acceptor_copy) {
-                        continue;
-                    }
-
-                    acceptor.reset();
-                    Socket::Closesocket(acceptor_copy);
-                }
-            }
 
             /**
              * @brief Stops and disposes periodic timer if present.

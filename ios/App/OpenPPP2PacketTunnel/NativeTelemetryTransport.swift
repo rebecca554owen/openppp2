@@ -175,7 +175,10 @@ enum NativeTelemetryTransport {
             }
             semaphore.signal()
         }
-        _ = semaphore.wait(timeout: .now() + 2)
+        guard semaphore.wait(timeout: .now() + 2) == .success else {
+            NSLog("OpenPPP2 PacketTunnel stop telemetry upload timed out; result unknown")
+            return
+        }
 
         if let exportError {
             NSLog("OpenPPP2 PacketTunnel stop telemetry upload failed: %@", exportError.localizedDescription)

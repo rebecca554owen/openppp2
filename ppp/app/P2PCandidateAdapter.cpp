@@ -43,14 +43,10 @@ std::string P2PEndpointToString(
     try {
         const std::string address = endpoint.address().to_string();
         std::string value;
-        if (endpoint.address().is_v6()) {
-            value.append("[");
-            value.append(address.data(), address.size());
-            value.append("]");
-        }
-        else {
-            value.append(address.data(), address.size());
-        }
+        const bool ipv6 = endpoint.address().is_v6();
+        if (ipv6) value.append("[");
+        value.append(address.data(), address.size());
+        if (ipv6) value.append("]");
         value.append(":");
         value.append(std::to_string(endpoint.port()));
         return value;

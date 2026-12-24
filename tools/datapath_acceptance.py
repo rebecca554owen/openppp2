@@ -475,15 +475,8 @@ def expected_cells() -> tuple[CellIdentity, ...]:
     """Return the only accepted 36 cells in a stable, public order."""
 
     return tuple(
-        CellIdentity(
-            round=round_number,
-            stack=stack,
-            parallel_flows=parallel_flows,
-            direction=direction,
-        )
-        for round_number in ROUNDS
-        for parallel_flows in PARALLEL_FLOWS
-        for direction in DIRECTIONS
+        pair.cell(stack)
+        for pair in expected_pairs()
         for stack in STACKS
     )
 

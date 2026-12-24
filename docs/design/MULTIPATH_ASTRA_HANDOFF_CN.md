@@ -3,6 +3,8 @@
 > Type: Design
 > Last verified: 2026-11-25
 
+> 以下为有日期的交接与原始记录，不是当前提交的实测或可直接执行的 runbook。新实验以 [当前 fixture 的严格三路径命令](../../tests/integration/multipath/README.md#strict-three-path-performance) 为入口。历史目录/二进制不是当前可用证据，需核验实际运行的 SHA。
+
 
 ## 当前交接（2026-11-25）
 
@@ -381,7 +383,7 @@ python3 tests/integration/multipath/run.py six-flow-integrity \
   --concurrent 6 --carriers-per-path 1 --pool-metrics --fixed-pool --tcp-turbo
 ```
 
-`build/private/issue156-automatic-paths-20261125/` 保存本机复跑材料。`v2-default-36`、`v2-remote-36`、`v2-both-repeat-36` 对应表中三行。`auto-sequential-60`、`historic-unpaced-36`、`udp-60` 对应三组对照。验收脚本返回 1 时，先看 `six-flow-integrity.json` 中的 `integrity_passed`，再看 `performance.directions`、`performance.bidirectional` 和计时错误。逐秒原始计数在 `*-wire.ndjson`，构建核对记录在 `builds/`。二进制、原始证据和实验入口保存在 Git 忽略目录。
+`build/private/issue156-automatic-paths-20261125/` 保存本机复跑材料。`v2-default-36`、`v2-remote-36`、`v2-both-repeat-36` 对应表中三行。`auto-sequential-60`、`historic-unpaced-36`、`udp-60` 对应三组对照。验收脚本返回 1 时，历史记录提到的 `integrity_passed` 不能当作每个版本的固定字段：v2.1.10.4（`9b8341ca`）fixture 没有这个顶层字段；按 [当前结果合同](../../tests/integration/multipath/README.md#strict-three-path-performance) 检查实际方向/逐流完整性、`performance.directions`、`performance.bidirectional`、计时错误和退出状态。上述历史校验命令与 `--binary` 参数中的文件名不同，复验务必核对实际执行的二进制 SHA。逐秒原始计数在 `*-wire.ndjson`，构建核对记录在 `builds/`。二进制、原始证据和实验入口保存在 Git 忽略目录。
 
 ### 双向反馈与原生 TCP 对照（2026-11-25）
 

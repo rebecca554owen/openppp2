@@ -58,17 +58,24 @@ namespace ppp {
                         return false;
                     }
 
+                    const uint32_t pool_end = network_host | (~mask_host);
+                    uint64_t pool_start = static_cast<uint64_t>(network_host) + 4;
+                    if (pool_end <= pool_start) {
+                        pool_start = static_cast<uint64_t>(network_host) + 1;
+                    }
+                    if (pool_start > pool_end) {
+                        Clear();
+                        return false;
+                    }
+
                     std::lock_guard<std::mutex> lock(sync_);
                     by_fake_ip_.clear();
                     by_hostname_.clear();
                     enabled_ = true;
                     pool_network_host_ = network_host;
                     pool_mask_host_ = mask_host;
-                    pool_start_host_ = network_host + 4;
-                    pool_end_host_ = network_host | (~mask_host);
-                    if (pool_end_host_ <= pool_start_host_) {
-                        pool_start_host_ = network_host + 1;
-                    }
+                    pool_start_host_ = static_cast<uint32_t>(pool_start);
+                    pool_end_host_ = pool_end;
                     cursor_host_ = pool_start_host_;
                     route_network_ = htonl(network_host);
                     route_prefix_ = prefix;

@@ -44,8 +44,8 @@ namespace ppp {
 #if defined(_WIN32)
                 std::shared_ptr<ppp::net::QoSS>                             qoss_[2];
 #endif
-                bool                                                        disposed_;
-                uint64_t                                                    timeout_;
+                std::atomic_bool                                                        disposed_;
+                std::atomic<uint64_t>                                                    timeout_;
                 Socket::AsioContext                                         context_;
                 Socket::AsioStrandPtr                                       strand_;
                 std::shared_ptr<boost::asio::ip::tcp::socket>               sockets_[2];
@@ -88,14 +88,14 @@ namespace ppp {
                         }
                     }
 
-                    disposed_ = true;
+                    disposed_.store(true, std::memory_order_release);
                     if (std::shared_ptr<IForwarding> forwarding = std::move(forwarding_); NULLPTR != forwarding) {
                         forwarding->TryRemove(this, false);
                     }
                 }
                 /** @brief Starts full-duplex forwarding between two connected sockets. */
                 bool                                                        Forward(const std::shared_ptr<boost::asio::ip::tcp::socket>& inx, const std::shared_ptr<boost::asio::ip::tcp::socket>& iny) noexcept {
-                    if (disposed_) {
+                    if (disposed_.load(std::memory_order_acquire)) {
                         ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::SessionDisposed);
                         return false;
                     }
@@ -135,9 +135,9 @@ namespace ppp {
                 /** @brief Refreshes inactivity deadline after successful traffic activity. */
                 void                                                        Update() noexcept {
                     uint64_t now = ppp::threading::Executors::GetTickCount();
-                    timeout_ = now + (UInt64)configuration_->tcp.inactive.timeout * 1000;
+                    timeout_.store(now + (UInt64)configuration_->tcp.inactive.timeout * 1000, std::memory_order_relaxed);
                 }
-                bool                                                        IsPortAging(uint64_t now) noexcept { return disposed_ || now >= timeout_; }
+                bool                                                        IsPortAging(uint64_t now) noexcept { return disposed_.load(std::memory_order_acquire) || now >= timeout_.load(std::memory_order_relaxed); }
 
             private:
                 /** @brief Runs one asynchronous read-write relay cycle from x to y and reschedules itself. */
@@ -146,7 +146,7 @@ namespace ppp {
                     const std::shared_ptr<boost::asio::ip::tcp::socket>&    y,
                     const std::shared_ptr<Byte>&                            buff) noexcept {
 
-                    if (disposed_ || NULLPTR == buff) {
+                    if (disposed_.load(std::memory_order_acquire) || NULLPTR == buff) {
                         return false;
                     }
                     

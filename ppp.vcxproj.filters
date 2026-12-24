@@ -552,9 +552,6 @@
     <ClCompile Include="ppp\app\client\dns\DnsResponseHandler.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
-    <ClCompile Include="ppp\app\client\dns\DnsHost.cpp">
-      <Filter>源文件</Filter>
-    </ClCompile>
     <ClCompile Include="ppp\app\client\dns\DnsRouteDispatcher.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
@@ -894,18 +891,6 @@
     </ClInclude>
     <ClInclude Include="windows\ppp\tap\TapWindows.h">
       <Filter>源文件</Filter>
-    </ClInclude>
-    <ClInclude Include="ppp\win32\Win32Native.h">
-      <Filter>头文件</Filter>
-    </ClInclude>
-    <ClInclude Include="ppp\win32\network\NetworkInterface.h">
-      <Filter>头文件</Filter>
-    </ClInclude>
-    <ClInclude Include="ppp\win32\Win32Variant.h">
-      <Filter>头文件</Filter>
-    </ClInclude>
-    <ClInclude Include="ppp\win32\network\Router.h">
-      <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="ppp\ethernet\VEthernet.h">
       <Filter>头文件</Filter>

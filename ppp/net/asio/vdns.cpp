@@ -426,13 +426,10 @@ namespace ppp {
                     // -------------------------------------------------------------------------
                     /**
                      * @brief Completes a request, dispatches callback, and optionally caches result.
-                     * @param is_timeout True when completion is triggered by timeout.
+                     * @param terminal_state Completed, timed out, or ordinary receive failure.
                      */
-                    void finish(bool is_timeout) noexcept {
-                        VdnsRequestCompletion::State terminal_state = is_timeout
-                            ? VdnsRequestCompletion::State::TimedOut
-                            : VdnsRequestCompletion::State::Finished;
-                        completion.TryComplete(terminal_state, [this, is_timeout]() noexcept {
+                    void finish(VdnsRequestCompletion::State terminal_state) noexcept {
+                        completion.TryComplete(terminal_state, [this, terminal_state]() noexcept {
                             {
                                 // Stop the merge timer if it is still pending.
                                 SynchronizedObjectScope lock(merge_timer_mutex);
@@ -449,7 +446,7 @@ namespace ppp {
                             }
 
                             // Cache the result only if we have at least one address and this is not a reverse query.
-                            if (!is_timeout && (a_state.received || aaaa_state.received) && !IsReverseQuery(hostname.data())) {
+                            if (terminal_state == VdnsRequestCompletion::State::Finished && (a_state.received || aaaa_state.received) && !IsReverseQuery(hostname.data())) {
                                 cache();
                             }
 
@@ -519,7 +516,7 @@ namespace ppp {
                         bool need_a = (0 != a_state.id);
                         bool need_aaaa = (0 != aaaa_state.id);
                         if ((!need_a || a_state.received) && (!need_aaaa || aaaa_state.received)) {
-                            finish(false); // All answers received
+                            finish(VdnsRequestCompletion::State::Finished); // All answers received
                             return;
                         }
                         else {
@@ -553,7 +550,7 @@ namespace ppp {
                                     [weak_self](const boost::system::error_code& ec) noexcept {
                                         std::shared_ptr<DNS_RequestContext> self = weak_self.lock();
                                         if (NULLPTR != self && ec != boost::asio::error::operation_aborted && self->completion.IsPending()) {
-                                            self->finish(false);
+                                            self->finish(VdnsRequestCompletion::State::Finished);
                                         }
                                     });
                             }
@@ -726,7 +723,7 @@ namespace ppp {
                             [weak_self](const boost::system::error_code& ec) noexcept {
                                 std::shared_ptr<DNS_RequestContext> self = weak_self.lock();
                                 if (NULLPTR != self && ec != boost::asio::error::operation_aborted && self->completion.IsPending()) {
-                                    self->finish(true);
+                                    self->finish(VdnsRequestCompletion::State::TimedOut);
                                 }
                             });
 
@@ -750,7 +747,11 @@ namespace ppp {
                         socket->async_receive_from(
                             boost::asio::buffer(packet, PPP_MAX_DNS_PACKET_BUFFER_SIZE), source,
                             [self](boost::system::error_code ec, size_t len) noexcept {
-                                if (ec || !self->completion.IsPending()) {
+                                if (!self->completion.IsPending() || ec == boost::asio::error::operation_aborted) {
+                                    return;
+                                }
+                                if (ec) {
+                                    self->finish(VdnsRequestCompletion::State::ReceiveFailed);
                                     return;
                                 }
 

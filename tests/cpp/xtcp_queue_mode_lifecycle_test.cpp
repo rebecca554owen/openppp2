@@ -112,7 +112,6 @@ void QueueModeStartStop(std::size_t shards) {
     std::set<std::uint64_t> tids;
     for (std::size_t i = 0; i < shards; ++i) {
         tids.insert(snapshot.workers[i].tid);
-        CHECK(snapshot.workers[i].effective_cpus.size() == 1);
         CHECK(snapshot.workers[i].effective_cpus.size() == 1 &&
               snapshot.workers[i].effective_cpus[0] == AllowedCpus()[i]);
     }

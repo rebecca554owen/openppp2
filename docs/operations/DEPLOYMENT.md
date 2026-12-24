@@ -20,7 +20,7 @@ Get it working in the foreground first (see the [User manual](../getting-started
 
 | Item | Requirement |
 |---|---|
-| Privileges | Server and TUN client must run as administrator / root (proxy mode excepted), otherwise startup fails with `AppPrivilegeRequired`. |
+| Privileges | Native server and `--mode=client` require administrator / root, otherwise startup fails with `AppPrivilegeRequired`. The independent `--mode=proxy` role differs; see [proxy mode](../guides/PROXY_MODE.md). |
 | Configuration | Pass `--config=<absolute path>`; write the full `key` block with `"plaintext": false`; a distinct `client.guid` per client. |
 | Ports | Open `tcp.listen.port` in the server firewall / security group, plus any enabled `websocket.listen.ws/wss`, `udp.listen.port`, `cdn`. |
 | Drivers | Linux has `/dev/net/tun`; Windows keeps the release package's `Driver\` directory. |

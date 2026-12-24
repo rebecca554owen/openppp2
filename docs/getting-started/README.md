@@ -2,7 +2,7 @@
 
 Make your first connection in three minutes. Run OPENPPP2 on a public server and send an HTTPS request through it from your computer.
 
-Already have a subscription? [Import the subscription URL](../guides/REMOTE_SUBSCRIPTION.md). If you have a client configuration, go to [step 3](#start) and select **Client**, or use the [Windows desktop client](DESKTOP_CLIENT.md), which runs from source.
+Already have a subscription? [Import the subscription URL](../guides/REMOTE_SUBSCRIPTION.md). If you have a client configuration, go to [step 3](#start) and select **Client**, or, on Windows x64, read the [Slint portable ZIP and rollback notes](../operations/releases/v2.1.10.4.md); the [Tauri source-run guide](DESKTOP_CLIENT.md) remains available.
 This walkthrough uses a local proxy with a regular user account. To point a browser at it, see [proxy-only mode](../guides/PROXY_MODE.md).
 
 !!! note "Before you start"

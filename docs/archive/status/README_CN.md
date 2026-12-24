@@ -5,7 +5,7 @@
 > 上一层索引：[历史归档](../README_CN.md)
 > English: [Archived Status Records](README.md)
 
-以下记录保存历史执行状态、验证场景和缺陷跟踪，是有时间边界的证据，不是实时健康面板。当前运行时事实请看[架构](../../architecture/README_CN.md)和[参考手册](../../reference/README_CN.md)；当前检查请看[测试证据](../../testing/DNS_ROUTING_POLICY_LINUX_LIVE_CN.md)；操作和事故指引请看[运维](../../operations/README_CN.md)。
+以下记录保存历史执行状态、验证场景和缺陷跟踪，是有时间边界的证据，不是实时健康面板。当前运行时事实请看[架构](../../architecture/README_CN.md)和[参考手册](../../reference/README_CN.md)；当前检查请看[测试证据索引](../../testing/README_CN.md)；操作和事故指引请看[运维](../../operations/README_CN.md)。
 
 ## 运行时、UI 与平台执行
 

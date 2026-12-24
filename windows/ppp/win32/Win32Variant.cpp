@@ -4,7 +4,7 @@ namespace ppp
 {
     namespace win32
     {
-        bool Win32Variant_Callvirt(IWbemServices* services, IWbemClassObject* obj, const _bstr_t& clazz, const _bstr_t& method, ppp::function<bool(IWbemClassObject*)>&& internal_call) noexcept
+        bool Win32Variant_Callvirt(IWbemServices* services, IWbemClassObject* obj, const _bstr_t& clazz, const _bstr_t& method, ppp::function<HRESULT(IWbemClassObject*)>&& internal_call) noexcept
         {
             IWbemClassObject* pClass = NULLPTR;
             IWbemClassObject* pInParamsDefinition = NULLPTR;
@@ -77,11 +77,6 @@ namespace ppp
 
                 ok = true;
                 break;
-            }
-
-            if (vtPATH.vt & VT_BSTR)
-            {
-                SysFreeString(vtPATH.bstrVal);
             }
 
             if (pOutParams)

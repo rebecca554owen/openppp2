@@ -41,7 +41,10 @@ BOOST_AUTO_TEST_CASE(build_parse_roundtrip_preserves_group) {
     BOOST_REQUIRE_EQUAL(view.entries.size(), 3u);
     BOOST_TEST(view.entries[0].connection_id == 11u);
     BOOST_TEST(view.entries[0].sequence == 1u);
+    BOOST_TEST(view.entries[1].connection_id == 11u);
+    BOOST_TEST(view.entries[1].sequence == 2u);
     BOOST_TEST(view.entries[2].connection_id == 12u);
+    BOOST_TEST(view.entries[2].sequence == 1u);
     // Parity covers the longest block: 2-byte length prefix + 35 frame bytes.
     BOOST_TEST(view.parity.size() == 37u);
 }

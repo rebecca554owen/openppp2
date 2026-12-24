@@ -3,7 +3,7 @@
   import { cubicOut } from 'svelte/easing'
   import { t } from '../i18n.js'
   import { formatBytes } from '../format.js'
-  import { buildSparklinePath, formatRateMBps } from '../monitorData.js'
+  import { buildSparklinePath, formatRateMBps, isKnownGrade, gradeLabel } from '../monitorData.js'
 
   export let state
   export let runtime
@@ -187,10 +187,6 @@
     return Number.isFinite(value) ? value : null
   }
 
-  function isKnownGrade(grade) {
-    return !!grade && grade !== 'Unknown' && grade !== '—'
-  }
-
   function clampQuality(value) {
     return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : null
   }
@@ -204,19 +200,6 @@
     }
     if (Number.isFinite(sample?.qualityPercent)) return clampQuality(sample.qualityPercent)
     return eventCount > 0 ? clampQuality((successCount / eventCount) * 100) : null
-  }
-
-  function gradeLabel(grade, translate) {
-    if (!isKnownGrade(grade)) return ''
-    return ({
-      Excellent: translate('Excellent', '极好'),
-      Outstanding: translate('Outstanding', '优秀'),
-      Good: translate('Good', '良好'),
-      Average: translate('Average', '一般'),
-      Poor: translate('Poor', '很差'),
-      Terrible: translate('Terrible', '极差'),
-      Unusable: translate('Unusable', '不可用'),
-    })[grade] || grade
   }
 
   function unavailableText(bootstrapPending, isStale, translate) {

@@ -9,7 +9,7 @@
  * component under test, and verifies:
  *   - no missing frames
  *   - no duplicate frames
- *   - no out-of-order delivery (within a flow)
+ *   - delivery order is not checked (the receiver may reorder)
  *   - no cross-flow contamination
  *   - payload bytes are unmodified
  *
@@ -116,13 +116,11 @@ public:
                 "DeliveryOracle: duplicate delivery on flow " +
                 std::to_string(flow_id) + " seq=" + std::to_string(seq));
         }
-
-        ++total_delivered_;
     }
 
     /** Verify all sent frames were delivered exactly once. */
     void verify() const {
-        if (total_delivered_ != sent_.size()) {
+        if (delivered_.size() != sent_.size()) {
             // Find which frames are missing.
             for (const auto& f : sent_) {
                 std::uint64_t key = (static_cast<std::uint64_t>(f.flow_id) << 32) | f.seq;
@@ -136,7 +134,7 @@ public:
             throw std::runtime_error(
                 "DeliveryOracle: delivered count mismatch: sent=" +
                 std::to_string(sent_.size()) + " delivered=" +
-                std::to_string(total_delivered_));
+                std::to_string(delivered_.size()));
         }
     }
 
@@ -144,11 +142,10 @@ public:
     void reset() noexcept {
         sent_.clear();
         delivered_.clear();
-        total_delivered_ = 0;
     }
 
     std::size_t sent_count() const noexcept { return sent_.size(); }
-    std::size_t delivered_count() const noexcept { return total_delivered_; }
+    std::size_t delivered_count() const noexcept { return delivered_.size(); }
 
 private:
     // FNV-1a 64-bit hash.
@@ -172,7 +169,6 @@ private:
 
     std::vector<OracleSentFrame>                        sent_;
     std::unordered_set<std::uint64_t>                   delivered_;
-    std::size_t                                         total_delivered_ = 0;
 };
 
 } // namespace ppp::test

@@ -30,11 +30,11 @@ namespace ppp {
         }
 
         bool TapUserspace::IsReady() noexcept {
-            return NULLPTR != GetContext();
+            return state_.load(std::memory_order_acquire) != State::Closed && NULLPTR != GetContext();
         }
 
         bool TapUserspace::IsOpen() noexcept {
-            return opened_ && IsReady();
+            return state_.load(std::memory_order_acquire) == State::Open && NULLPTR != GetContext();
         }
 
         bool TapUserspace::SetInterfaceMtu(int /*mtu*/) noexcept {
@@ -42,21 +42,22 @@ namespace ppp {
         }
 
         bool TapUserspace::Open() noexcept {
-            if (!IsReady()) {
+            if (NULLPTR == GetContext()) {
                 return ppp::diagnostics::SetLastError(ppp::diagnostics::ErrorCode::TunnelOpenFailed);
             }
 
-            if (opened_) {
+            State expected = State::Initial;
+            if (!state_.compare_exchange_strong(expected, State::Open, std::memory_order_acq_rel)) {
                 return ppp::diagnostics::SetLastError(ppp::diagnostics::ErrorCode::RuntimeStateTransitionInvalid);
             }
 
-            opened_ = true;
             ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "tap", "TapUserspace opened (proxy-only virtual subnet)");
             ppp::telemetry::Count("tap.userspace.open", 1);
             return true;
         }
 
         void TapUserspace::Dispose() noexcept {
+            if (state_.exchange(State::Closed, std::memory_order_acq_rel) == State::Closed) return;
             SetHostInput(NULLPTR);
             {
                 std::lock_guard<std::mutex> scope(datagram_lock_);
@@ -71,6 +72,7 @@ namespace ppp {
             }
 
             std::lock_guard<std::mutex> scope(datagram_lock_);
+            if (state_.load(std::memory_order_acquire) == State::Closed) return 0;
             // Ephemeral range 49152-65535; wraps and skips ports still in use.
             for (int attempt = 0; attempt < 16384; ++attempt) {
                 const uint16_t port = next_datagram_port_;
@@ -108,7 +110,7 @@ namespace ppp {
 
         bool TapUserspace::SendDatagram(uint16_t local_port, uint32_t destination, uint16_t destination_port,
             const void* payload, int length) noexcept {
-            if (!opened_ || 0 == local_port || 0 == destination_port || NULLPTR == payload ||
+            if (!IsOpen() || 0 == local_port || 0 == destination_port || NULLPTR == payload ||
                 length < 0 || length > MaxDatagramPayload) {
                 return ppp::diagnostics::SetLastError(ppp::diagnostics::ErrorCode::UdpPacketInvalid);
             }
@@ -203,7 +205,7 @@ namespace ppp {
 
         void TapUserspace::SetHostInput(const HostInputHandler& handler) noexcept {
             std::lock_guard<std::mutex> scope(host_input_lock_);
-            host_input_ = handler;
+            if (!handler || state_.load(std::memory_order_acquire) != State::Closed) host_input_ = handler;
         }
 
         void TapUserspace::SetInboundTcpPorts(const std::unordered_set<uint16_t>& ports) noexcept {
@@ -221,7 +223,7 @@ namespace ppp {
         }
 
         bool TapUserspace::Output(const void* packet, int packet_size) noexcept {
-            if (!opened_) {
+            if (!IsOpen()) {
                 return true;
             }
 
@@ -256,6 +258,7 @@ namespace ppp {
 
         /** @brief Raises a host-stack packet as adapter input on the adapter's context. */
         bool TapUserspace::RaiseHostOutput(const void* packet, int packet_size) noexcept {
+            if (!IsOpen()) return false;
             std::shared_ptr<boost::asio::io_context> context = GetContext();
             if (NULLPTR == context) {
                 return false;
@@ -270,7 +273,7 @@ namespace ppp {
             std::shared_ptr<ITap> self = shared_from_this();
             boost::asio::post(*context,
                 [self, this, copy, packet_size]() noexcept {
-                    if (!opened_) {
+                    if (!IsOpen()) {
                         return;
                     }
 

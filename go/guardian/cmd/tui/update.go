@@ -45,7 +45,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, loadProfileCmd(m.client, m.selectedProfile))
 		}
 	case instanceDetailMsg:
-		m.showInstanceDetail = msg.instance != nil
 		m.err = msg.err
 		if msg.instance != nil {
 			m.selectedInstance = msg.instance.Name
@@ -61,7 +60,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.profile != nil {
 			m.selectedProfile = msg.profile.Name
 			m.profileContent = msg.profile.Content
-			m.editBuffer = msg.profile.Content
 			m.profileEditor.SetValue(msg.profile.Content)
 		}
 	case discoveredMsg:
@@ -124,7 +122,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, m.handleEnter())
 		case "esc":
 			m.confirmDelete = false
-			m.showInstanceDetail = false
 		case "s":
 			cmds = append(cmds, m.instanceAction(func(name string) error { _, err := m.client.StartInstance(name); return err }, "Instance started"))
 		case "S":
@@ -191,7 +188,6 @@ func (m model) handleEnter() tea.Cmd {
 		row := m.instancesTable.Cursor()
 		if row >= 0 && row < len(m.instances) {
 			m.selectedInstance = m.instances[row].Name
-			m.showInstanceDetail = true
 			return loadInstanceCmd(m.client, m.selectedInstance)
 		}
 	case 2:

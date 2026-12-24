@@ -1,5 +1,7 @@
 # Desktop Client
-> **Supported status:** Experimental; source-run evaluation only, with current validation targeting Windows. No supported installer or release package.
+
+For the Windows x64 Slint portable client and its rollback instructions, see the [reviewed release notes](../operations/releases/v2.1.10.4.md). The source-run instructions below apply only to the Tauri fallback.
+> **Tauri fallback status:** Experimental; source-run evaluation only, with current validation targeting Windows. No Tauri installer or release package.
 > Type: Guide
 > Last verified: 2026-12-06
 >

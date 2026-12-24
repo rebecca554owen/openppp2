@@ -1,15 +1,15 @@
 # OpenPPP2 Sub / Client 方案设计
-> Status: Active
+> Status: Historical design baseline (2026-07-22)
 > Type: Design
 > Last verified: 8c8a888
 
 > **用途：**记录 Sub 管理器和桌面 Client 管理器的状态绑定方案边界。
 > **适用对象：**Sub、桌面 Client 和原生管理链路的维护者。
-> **当前状态：**设计基线；Client 管理器 MVP 位于 `desktop/client/`（Tauri + Svelte），Sub 以现有 `go/ppp` 为准；不是稳定接口或发布承诺。
+> **当时状态：**设计基线；Client 管理器 MVP 位于 `desktop/client/`（Tauri + Svelte），Sub 以现有 `go/ppp` 为准；不是稳定接口或发布承诺。
 > **最后核对依据：**`go/ppp`、`desktop/client/`、`ppp/app/server/VirtualEthernetManagedServer.cpp` 与相关 manifest，2026-07-22。
 > **上一层索引：**[Design Documents](README.md)
 
-> **核对提示：**本文档限定 Sub 和桌面 Client 的设计范围，不声明它们是本仓库仅有的产品表面。实现、传输和部署结论必须以当前代码、配置和测试为准。
+> **核对提示：**本文档限定当时 Sub 和 Tauri Client 的设计范围，不声明它们是本仓库仅有的产品表面。当前桌面发行范围见[发行及回滚说明](../operations/releases/v2.1.10.4.md)；实现、传输和部署结论以当前代码、配置和测试为准。
 
 > 日期：2026-07-22
 > 范围：服务端 Sub 管理器、Windows/macOS Client 管理器

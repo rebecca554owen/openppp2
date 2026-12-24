@@ -89,13 +89,12 @@ Android 包装层还在 `android/app/src/androidTest/` 下包含 instrumentation
 
 - `CMakeLists.txt` 需要 NDK 和 ABI 匹配的 Boost/OpenSSL 静态库。
 - `build.sh` 把 `arm64` 映射为 `aarch64`/`arm64-v8a`，输出 `bin/android/arm64-v8a/libopenppp2.so`。
-- 应用只能加载为当前 ABI 打包的库；不要假设仓库内的 arm64 库可让 x86/x86_64 模拟器运行。
+- 原生库来源、Gradle ABI 过滤和本地与 CI 的 XTCP 构建设置见[概览的构建说明](README_CN.md#flutter-应用开发)；干净检出不含原生 .so。
 
-安全的原生构建模板见 [Android 概览](README_CN.md)。不要把本地 bootstrap/build 辅助脚本当作通用说明：其中一些会重建项目文件或包含主机特定路径。
+安全的原生构建模板见 [Android 概览](README_CN.md)。不要把本地 bootstrap/build 辅助脚本当作通用说明：其中一些会重建项目文件或包含主机特定路径。涉及原生库、VPN 授权、路由或 DNS 时，须在 ABI 匹配的真实设备验证连接和断开。旧设备日志、错误码不代表当前验收；在变更说明中记录可复现条件和结果，不带凭据、私有端点、敏感日志或主机特定路径。历史构建或编译成功均不保证任意 API、设备或模拟器可用。
 
 ## 本地相关文档
 
 - [Android 概览](README_CN.md)
 - [English technical guide](debug.md)
 - [随应用打包的规则资源](android/app/src/main/assets/rules/README.md)
-- [受状态约束的维护说明](WORK_STATUS.md)

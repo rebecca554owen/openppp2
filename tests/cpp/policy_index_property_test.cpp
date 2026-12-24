@@ -216,7 +216,6 @@ void ImmutableSnapshots() {
         for (const char* invalid : {"[direct]\nregexp:[\n", "[direct]\n=conflict.test\n[reject]\n=conflict.test\n"}) {
             auto failed = PolicyCompiler::Compile(Source(invalid), 125);
             Require(!failed.Ok() && !failed.snapshot, "Compile failure publishes no partial snapshot");
-            if (failed.Ok()) retained = failed.snapshot;
         }
     }
     Require(retained->Version() == 123 && Fingerprint(*retained) == before, "Queries and failed candidates cannot mutate snapshot");

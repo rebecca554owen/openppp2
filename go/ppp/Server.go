@@ -241,7 +241,7 @@ func server_connect_all_databases(cfg *ManagedServerConfiguration) (*io.DB, *lis
 }
 
 func (my *ManagedServer) server_tick() {
-	for !my.disposed {
+	for !my.IsDisposed() {
 		my.server_update()
 		time.Sleep(time.Second)
 	}

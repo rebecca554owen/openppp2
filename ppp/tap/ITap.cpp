@@ -68,6 +68,7 @@ namespace ppp
                     }
                     catch (const std::exception&) {}
                     stream->~T();
+                    Mfree(stream);
                 });
         }
 

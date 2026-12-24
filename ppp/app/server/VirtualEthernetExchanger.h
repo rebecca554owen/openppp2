@@ -227,6 +227,7 @@ namespace ppp {
                 boost::asio::ip::udp::endpoint                                              GetStaticEchoSourceEndPoint() noexcept { return static_echo_source_ep_; }
                 /** @brief Releases a static-echo UDP source-port mapping when a port is freed (public since P2-f). */
                 bool                                                                        StaticEchoReleasePort(uint32_t source_ip, int source_port) noexcept;
+                bool                                                                        StaticEchoReleasePort(uint32_t source_ip, int source_port, const VirtualEthernetDatagramPortStatic* expected) noexcept;
                 /** @brief Returns the link telemetry object for this session. */
                 ppp::diagnostics::LinkTelemetry&                                             GetLinkTelemetry() noexcept { return link_telemetry_; }
                 ppp::app::mux::MuxCoordinator*                                              GetMuxCoordinator() noexcept { return mux_coordinator_.get(); }

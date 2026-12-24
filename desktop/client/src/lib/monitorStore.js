@@ -48,7 +48,6 @@ export function createMonitorStore({
   let simulateLive = false
   let dismissedLiveIds = new Set()
   let lastSessionId = null
-  let frozenSnapshot = null
   let timer = null
   let tickGeneration = 0
   const subscribers = new Set()
@@ -113,20 +112,10 @@ export function createMonitorStore({
     subscribers.forEach((listener) => listener(next))
   }
 
-  function publishCurrent() {
-    publish()
-    if (paused) frozenSnapshot = snapshot
-  }
-
   function refresh() {
     // Pausing freezes the displayed snapshot, including live Tauri events and
     // the statsStale transition. The runtime keeps collecting in the background.
-    if (paused) {
-      if (!frozenSnapshot) frozenSnapshot = snapshot
-      return
-    }
-    frozenSnapshot = null
-    publish()
+    if (!paused) publish()
   }
 
   publish()
@@ -176,7 +165,7 @@ export function createMonitorStore({
       // immediately instead of waiting for the next refresh tick.
       mockState = stepMonitorState(mockState, next, now())
     }
-    publishCurrent()
+    publish()
   }
 
   function setPaused(value) {
@@ -186,9 +175,7 @@ export function createMonitorStore({
     if (paused) {
       stopTimer()
       publish()
-      frozenSnapshot = snapshot
     } else {
-      frozenSnapshot = null
       publish()
       armTimer()
     }
@@ -199,7 +186,7 @@ export function createMonitorStore({
     simulateLive = Boolean(value)
     mockState = simulateLive ? createInitialMonitorState(now()) : null
     if (simulateLive) mockRoute = currentRoute
-    publishCurrent()
+    publish()
     if (!paused) armTimer()
   }
 
@@ -207,7 +194,7 @@ export function createMonitorStore({
     const next = clampRefresh(value)
     if (next * 1000 === refreshMs) return
     refreshMs = next * 1000
-    publishCurrent()
+    publish()
     if (!paused) armTimer()
   }
 
@@ -242,7 +229,7 @@ export function createMonitorStore({
         .filter((row) => row.status === 'closed' && !dismissedLiveIds.has(row.id))
         .map((row) => row.id)
       closedIds.forEach((id) => dismissedLiveIds.add(id))
-      publishCurrent()
+      publish()
       return closedIds.length
     }
     const source = !live ? mockState : (simulateLive ? mockState : null)
@@ -250,7 +237,7 @@ export function createMonitorStore({
     const removed = source.connections.filter((row) => row.status === 'closed').length
     const connections = source.connections.filter((row) => row.status !== 'closed')
     mockState = { ...mockState, connections }
-    publishCurrent()
+    publish()
     return removed
   }
 
@@ -283,13 +270,6 @@ export function createMonitorStore({
     start,
     stop,
     getSnapshot: () => snapshot,
-    get frozen() { return frozenSnapshot },
   }
   return store
-}
-
-export function createMonitorReadable(store) {
-  return {
-    subscribe: (run) => store.subscribe(run),
-  }
 }

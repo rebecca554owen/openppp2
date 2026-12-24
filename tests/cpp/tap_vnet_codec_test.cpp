@@ -173,3 +173,19 @@ BOOST_AUTO_TEST_CASE(tcpv4_gso_can_be_completed_for_direct_stack_injection) {
     BOOST_TEST(FoldChecksum(ChecksumSum(gso.ip, gso.ihl)) == 0U);
     BOOST_TEST(TcpChecksum(gso) == 0U);
 }
+
+BOOST_AUTO_TEST_CASE(gso_payload_before_fin_keeps_fin_on_final_segment_only) {
+    auto packet = MakeIpv4Tcp(180);
+    packet[20 + 13] |= 0x01U;
+    auto frame = MakeVnetFrame(packet, true);
+    TcpV4GsoFrame gso;
+    BOOST_REQUIRE(ParseTcpV4Gso(frame.data(), frame.size(), kStandardVirtioHeaderSize, 1500, gso));
+    std::vector<uint8_t> first(1500), last(1500);
+    size_t first_size = 0, last_size = 0;
+    BOOST_REQUIRE(BuildTcpV4GsoSegment(gso, 0, first.data(), first.size(), first_size));
+    BOOST_REQUIRE(BuildTcpV4GsoSegment(gso, 100, last.data(), last.size(), last_size));
+    BOOST_TEST((first[33] & 0x09U) == 0U);
+    BOOST_TEST((last[33] & 0x09U) == 0x09U);
+    BOOST_TEST(HasValidTcpChecksum(first.data(), first_size));
+    BOOST_TEST(HasValidTcpChecksum(last.data(), last_size));
+}

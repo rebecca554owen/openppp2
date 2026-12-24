@@ -1,5 +1,6 @@
 """Application endpoints for the private production multipath fixture."""
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 import hashlib
 import json
@@ -11,6 +12,29 @@ from pathlib import Path
 
 
 SOCKS_PORT = 11080
+
+
+def run_workers(items, work):
+    """Run stream workers and unblock siblings when one worker fails."""
+    pool = ThreadPoolExecutor(max_workers=len(items))
+    futures = {pool.submit(work, item): index for index, item in enumerate(items)}
+    results = [None] * len(items)
+    try:
+        for future in as_completed(futures):
+            results[futures[future]] = future.result()
+    except BaseException:
+        for _, stream, *_ in items:
+            try:
+                stream.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            stream.close()
+        for future in futures:
+            future.cancel()
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    pool.shutdown(wait=True)
+    return results
 
 
 def exact(stream, size):

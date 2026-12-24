@@ -24,11 +24,10 @@ TimeoutHandlerPtr MakeHandler(bool& called) {
 
 BOOST_AUTO_TEST_CASE(unbound_emplace_returns_false) {
     client::SwitcherTimeoutRegistry registry;
-    SyncObject sync;
     int key = 0;
     bool called = false;
     BOOST_TEST(!registry.Emplace(&key, MakeHandler(called)));
-    (void)sync;
+    BOOST_TEST(!called);
 }
 
 BOOST_AUTO_TEST_CASE(unbound_delete_returns_false) {
@@ -87,4 +86,7 @@ BOOST_AUTO_TEST_CASE(release_all_invokes_handlers) {
     BOOST_TEST(called_one);
     BOOST_TEST(called_two);
     BOOST_TEST(!registry.Delete(&key_one));
+    bool late_called = false;
+    BOOST_TEST(!registry.Emplace(&key_one, MakeHandler(late_called)));
+    BOOST_TEST(!late_called);
 }

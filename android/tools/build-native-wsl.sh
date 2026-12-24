@@ -12,7 +12,7 @@ export HTTPS_PROXY="$https_proxy"
 
 NDK_ROOT="${NDK_ROOT:-/mnt/e/Dev/Android/Sdk/ndk/25.1.8937393}"
 THIRD_PARTY_DIR="${THIRD_PARTY_DIR:-/mnt/e/Dev/android-ndk-deps}"
-PROJECT_ROOT="/mnt/e/Desktop/openppp2-next/openppp2"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 if [ ! -f "${NDK_ROOT}/build/cmake/android.toolchain.cmake" ]; then
     echo "错误: 找不到本机 NDK: ${NDK_ROOT}"
@@ -39,8 +39,7 @@ fi
 
 export NDK_ROOT
 export THIRD_PARTY_DIR
-chmod +x "${PROJECT_ROOT}/build-android-local.sh"
-"${PROJECT_ROOT}/build-android-local.sh" arm64
+/bin/bash "${PROJECT_ROOT}/build-android-local.sh" arm64
 
 SO_SRC="${PROJECT_ROOT}/bin/android/arm64-v8a/libopenppp2.so"
 SO_DST="${PROJECT_ROOT}/android/android/app/src/main/jniLibs/arm64-v8a/libopenppp2.so"

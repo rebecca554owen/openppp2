@@ -89,31 +89,7 @@ namespace ppp {
                 /* Release any existing lease for this session to prevent multi-IP. */
                 ReleaseInternal(session_id);
 
-                for (uint32_t ip = Gateway_; ip < Broadcast_; ++ip) {
-                    /* Skip the gateway address. */
-                    if (ip == Gateway_) {
-                        continue;
-                    }
-
-                    /* Defensive: skip broadcast (loop bound should already exclude). */
-                    if (ip == Broadcast_) {
-                        continue;
-                    }
-
-                    /* Skip if leased by another session. */
-                    if (IsLeasedByOtherSession(session_id, ip)) {
-                        continue;
-                    }
-
-                    /* Attempt to lease. */
-                    if (TryLease(session_id, ip)) {
-                        ppp::telemetry::Count("server.ipv4_pool.acquire_success", 1);
-                        return MakeAutoSuccess(ip);
-                    }
-                }
-
-                ppp::telemetry::Count("server.ipv4_pool.exhausted", 1);
-                return MakeFailure("pool-exhausted");
+                return AcquireAutoInternal(session_id);
             }
 
             /**
@@ -229,12 +205,11 @@ namespace ppp {
             /* ------------------------------------------------------------------ */
 
             /**
-             * @brief Internal auto-allocation without lock or telemetry (caller holds lock).
+             * @brief Internal auto-allocation under the caller-held lock.
              *
-             * @details Called by AcquireManual under the existing lock to avoid
-             *          double-locking.  Same algorithm as AcquireAuto but without
-             *          releasing the session lease (caller already did that) and
-             *          without emitting acquire_auto telemetry (caller already did).
+             * @details Called after AcquireAuto or AcquireManual releases the
+             *          session lease once. This helper scans the pool and emits
+             *          acquire_success or exhausted, not the entry metric.
              *
              * @param session_id The session identifier.
              * @return Result with the allocated address, or failure.

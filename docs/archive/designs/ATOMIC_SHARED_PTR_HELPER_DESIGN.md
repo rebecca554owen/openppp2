@@ -229,7 +229,7 @@ These sites can use `atomic_exchange_compat`, but they should be migrated as a s
 
 - **Compile verification:** Header-only addition; must compile on all platforms (Linux/macOS/Windows/Android).
 - **Behavioral equivalence:** Wrapper calls are identical to direct `std::atomic_*` calls (guaranteed by inline delegation).
-- **Concurrency correctness:** No automated tests exist (`AGENTS.md`: "There are zero tests"). Correctness is by code review only.
+- **Concurrency correctness (2026-05-12 record):** The plan then noted no automated tests and relied on review. The current tree has [C++ test targets](../../../tests/cpp/CMakeLists.txt); this historical statement is not a current verification or waiver.
 - **C++20 migration:** Replace `*_compat` → `member.load()/store()/exchange()/compare_exchange_*()`; delete header.
 
 ---
@@ -259,10 +259,10 @@ Each phase is independently rollable. The helper header is a pure addition — d
 
 | Document | Relation |
 |----------|----------|
-| `docs/openppp2-deep-code-audit-cn.md` §14.6 S-4 | Predecessor; S-4 proposed the `atomic_load_compat` wrapper |
-| `docs/openppp2-deep-code-audit-cn.md` §16 | `shared_ptr` concurrency spec; §3.4 and §4 supplement Base/Derived and exchange constraints |
-| `docs/FIREWALL_RCU_RULE_SNAPSHOT_DESIGN_CN.md` §3.3, §4 | RCU snapshot uses the same `atomic_load/store` pattern |
-| `docs/CONCURRENCY_MODEL_CN.md` | Concurrency model overview; this document supplements `shared_ptr` atomic access constraints |
+| [archive audit](../audits/openppp2-deep-code-audit-cn.md) §14.6 S-4 | Predecessor; S-4 proposed the `atomic_load_compat` wrapper |
+| [archive audit](../audits/openppp2-deep-code-audit-cn.md) §16 | `shared_ptr` concurrency spec; §3.4 and §4 supplement Base/Derived and exchange constraints |
+| [archived design](FIREWALL_RCU_RULE_SNAPSHOT_DESIGN_CN.md) §3.3, §4 | RCU snapshot uses the same `atomic_load/store` pattern |
+| [并发模型](../../architecture/CONCURRENCY_MODEL_CN.md) | Concurrency model overview; this document supplements `shared_ptr` atomic access constraints |
 
 ---
 

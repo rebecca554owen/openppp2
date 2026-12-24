@@ -18,19 +18,18 @@ ErrorCodes.def（X-macro 目录）
   ├─ Error.h：ErrorCode 枚举和计数
   └─ ErrorHandler.cpp：描述符表
        └─ SetLastErrorCode
-            ├─ 每线程错误码和 tick 值
+            ├─ 每线程错误码
             ├─ 进程级错误码和 tick 值原子变量
             └─ 同步的带 key 回调
 ```
 
-`ErrorCodes.def` 是错误码目录的唯一来源。按本文核对的源码，其 628 项分布为：9 个
-`kInfo`、64 个 `kWarning`、531 个 `kError` 和 24 个 `kFatal`。
+`ErrorCodes.def` 是错误码目录的唯一来源；生成的数值范围及分类见
+[错误码参考](ERROR_CODES_CN.md)。
 
 ## 状态模型
 
-每个线程均有函数内 `thread_local` 存储，保存最近错误码和 tick 值。
-`GetLastErrorCode()` 读取调用线程自己的状态；线程局部 tick 没有对应的自由函数
-getter。
+每个线程均有函数内 `thread_local` 存储，保存最近错误码。
+`GetLastErrorCode()` 读取调用线程自己的状态；每次 setter 捕获一次 tick 供进程级观测。
 
 `SetLastErrorCode()` 还会以 `memory_order_relaxed` 向两个独立的进程级原子变量
 发布错误码和 tick 值。错误码先写入，tick 后写入，但二者既不打包也没有版本号。
@@ -42,17 +41,9 @@ getter 也分别读取，因此它们**不是**一致的错误记录：并发观
 
 ## 通知分发
 
-状态更新后，`SetLastErrorCode()` 在调用者线程上遍历已注册的 handler 列表：
-
-- 分发是同步的，并按当前列表顺序执行；
-- 每个回调收到错误码的数值；
-- 回调抛出的异常会被吞掉；
-- 线程局部保护会阻止递归的回调再次分发；
-- 嵌套 setter 在保护返回前仍会发布自己的错误状态。
-
-handler 列表没有 mutex，分发时也不会复制。必须在并发运行前完成所有注册，并且回调
-可能发生时不得修改注册。注册以 key 为单位：已有 key 会被替换，对已有 key 传入空
-handler 会删除该项。不存在单独的 unregister 函数。
+状态发布后，`SetLastErrorCode()` 在设置者线程内同步分发；handler 列表不复制、无
+mutex，嵌套 setter 仍发布状态。顺序、递归、异常、初始化期注册约束详见
+[回调与注册 API](ERROR_HANDLING_API_CN.md#回调与注册)。
 
 ## 格式化与严重级别
 

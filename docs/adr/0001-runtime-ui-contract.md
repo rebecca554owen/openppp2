@@ -17,14 +17,15 @@
 those snapshots and send commands; they do not derive lifecycle state from
 exchanger enums, VPN service callbacks, logs, or optimistic widget mutations.
 
-The separate process-managed `desktop/client` currently derives its local state
-from telemetry/process events and exit status. It is not yet a `RuntimeSnapshot`
-consumer and must not be cited as evidence that this decision applies to every
-desktop surface.
+The original process-managed `desktop/client` derived its local state from
+telemetry/process events and exit status; it was not a typed `RuntimeSnapshot`
+consumer. The current Slint and Tauri shells share the process-managed `desktop/core`; their stats and process state are not
+evidence that every desktop surface consumes the typed `RuntimeSnapshot` boundary.
 
 The v1 phases are `idle`, `starting`, `preparing_host`, `connecting`,
 `handshaking`, `applying_policy`, `connected`, `reconnecting`, `stopping`,
-`failed`, and the UI-only fallback `unknown`.
+`failed`, and `unknown`. The latter is a valid v1 phase and a UI fallback; it
+is not equivalent to an arbitrary unrecognized phase string.
 
 ## Readiness rule
 

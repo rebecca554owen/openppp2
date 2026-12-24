@@ -9,7 +9,6 @@
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; background: #0b0f14; }
 button, input, select, textarea { font: inherit; letter-spacing: 0; }
-button { cursor: pointer; }
 
 .shell { min-height: 100vh; display: grid; grid-template-columns: 224px minmax(0, 1fr); }
 aside { position: sticky; top: 0; height: 100vh; padding: 18px 14px; border-right: 1px solid #29313b; background: #11161d; display: grid; grid-template-rows: auto 1fr auto; gap: 24px; }
@@ -33,7 +32,7 @@ header h1 { margin: 0; font-size: 20px; }
 header span { display: block; margin-top: 3px; color: #718092; font-size: 12px; }
 #content { padding: 22px 24px 36px; }
 
-button { border: 1px solid #397a61; border-radius: 6px; padding: 8px 12px; color: #ecf8f3; background: #236247; }
+button { cursor: pointer; border: 1px solid #397a61; border-radius: 6px; padding: 8px 12px; color: #ecf8f3; background: #236247; }
 button:hover { background: #2a7354; }
 button.secondary { color: #c5ced8; border-color: #3a4552; background: #202833; }
 button.danger { color: #ffb7b7; border-color: #713d42; background: #3b2024; }

@@ -57,7 +57,7 @@ namespace ppp {
                     if (const std::shared_ptr<ppp::tap::ITap> tap = owner_->GetTap(); tap) {
                         tap->SetPacketInput(NULLPTR);
                     }
-                    if (auto runtime = std::move(owner_->xtcp_runtime_); runtime) {
+                    if (auto runtime = std::atomic_exchange(&owner_->xtcp_runtime_, std::shared_ptr<xtcp::XtcpRuntime>{}); runtime) {
                         runtime->Stop();
                     }
                     if (auto http_proxy = std::move(owner_->http_proxy_); http_proxy) {

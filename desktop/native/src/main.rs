@@ -123,7 +123,6 @@ impl App {
                         "maximize" => {
                             let zoomed = !w.window().is_maximized();
                             w.window().set_maximized(zoomed);
-                            w.set_zoomed(zoomed);
                         }
                         #[cfg(windows)]
                         _ => tray::drag_window(),

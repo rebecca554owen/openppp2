@@ -35,7 +35,7 @@ C++ 类中的 `public` 只表示仓库代码可以访问，并不等于稳定的
 | Go 管理器后台 API | `go/ppp` | 内嵌 `/admin/`、运维人员 | HTTP JSON 和订阅 JSON | `/api/v1` **稳定**；旧路由为内部兼容面 | [管理后端](../guides/MANAGEMENT_BACKEND_CN.md) |
 | C++–Go 控制链路 | C++ 服务端和 `go/ppp` | 仓库内部服务组件 | WebSocket 上的长度前缀 JSON | **内部** | [管理后端](../guides/MANAGEMENT_BACKEND_CN.md) |
 | Guardian API | `go/guardian` | Guardian WebUI 和运维人员 | HTTP JSON、SSE | **实验** | `go/guardian/api/router.go` |
-| Desktop 客户端 | `desktop/client`（Tauri 2 + Svelte） | 桌面评估者 | 配置档/偏好 / 生成 `appsettings.json`、`--stats-json`、子进程 `ppp` | **实验**（无安装包或发行包） | [桌面客户端](../getting-started/DESKTOP_CLIENT_CN.md) |
+| Desktop 客户端 | `desktop/core` + `desktop/native`（Slint）；`desktop/client`（Tauri/Svelte 备用端） | 桌面用户/评估者 | 配置档/偏好 / 生成 `appsettings.json`、`--stats-json`、子进程 `ppp` | Slint Windows x64 便携发行目标；Tauri **实验**、源码运行 | [发行与回滚](../operations/releases/v2.1.10.4.md)，[Tauri 指南](../getting-started/DESKTOP_CLIENT_CN.md) |
 | Android Flutter 桥 | Flutter/Kotlin/JNI | 内置 Android App | MethodChannel、Intent、JNI、文件持久化状态 | **内部** | `android/lib/vpn_service.dart`、`android/libopenppp2.cpp` |
 | iOS Packet Tunnel 桥 | Swift/C ABI | 内置 iOS App 和扩展 | Provider 消息、C 回调、App Group 文件 | **内部** | `ios/OpenPPP2PacketTunnelBridge.h` |
 | TUI 命令 | `ConsoleUI` | 交互式运维人员 | 行命令 / 终端渲染状态 | **实验** | `ppp/app/ConsoleUI.cpp` |
@@ -48,7 +48,7 @@ C++ 类中的 `public` 只表示仓库代码可以访问，并不等于稳定的
 | `ppp` 可执行文件 | `--mode=server`（默认）、`client` 或 `proxy`；加载配置并启动 `PppApplication` | 完整隧道通常需要 root/Administrator；proxy-only 仍保留 native client route/DNS policy，桌面不安装宿主路由或接管系统 DNS | **稳定** | `main.cpp`、`ppp/app/ApplicationConfig.cpp`、`PppApplication.*` | 没有正式退出码表 |
 | Go 管理器 | MySQL/Redis 托管模式，或无参数独立订阅管理器 | 长期运行 HTTP/WebSocket 服务；独立模式持久化状态 | **稳定** | `go/main.go`、`go/ppp/Configuration.go`、`ManagedServer.go` | 停机和数据迁移契约未集中定义 |
 | Guardian | 管理二进制、配置档、实例、日志和系统服务 | 可能需要主机管理权限 | **实验** | `go/guardian/main.go`、`api/router.go` | 主机路径访问和多数 handler 缺少直接 API 测试 |
-| Desktop 客户端壳 | Tauri/Svelte 壳启动本地 `ppp`（`--mode=proxy\|client`、`--config`、`--stats-json`）并运行离线 `ppp policy` 检查 | 虚拟网卡模式需要管理员权限；已关闭打包 | **实验** | `desktop/client/src-tauri/src/`、`desktop/client/src/` | 无受支持安装包或发行包；实机 GUI/网络验证仍需人工执行 |
+| Desktop 客户端壳 | Slint 与 Tauri 使用共享核心控制本地 `ppp` 生命周期与策略检查 | 虚拟网卡模式需要管理员权限 | Slint Windows x64 发行目标；Tauri **实验** | `desktop/core/src/`、`desktop/native/src/`、`desktop/client/src-tauri/src/` | Slint 便携 ZIP 未签名、不是安装包；Tauri 关闭打包；实机 GUI/网络验证仍需人工执行 |
 | Android `VpnService` | 内置 Flutter UI 在 `:vpn` 进程启动/停止 native 隧道 | 需要用户批准 VPN 和前台服务；Service 不导出 | **内部** | `PppVpnService.kt` | release 版通过文件轮询跨进程传递；debug 构建剥离 `android:process`（见缺口） |
 | iOS Packet Tunnel 扩展 | App 保存 `NETunnelProviderManager` 配置并启动扩展 | 需要 Network Extension entitlement 和用户授权 | **内部** | `VPNController.swift`、`PacketTunnelProvider.swift` | Actions 未真实构建扩展和原生库集成 |
 
@@ -299,7 +299,7 @@ TUI 依赖 TTY，并受 `PPP_NO_TUI` 控制。命令在 ConsoleUI 生命周期�
 | 平台 | 内部边界 | 权限 / 所有权 | 主要源码 | 主要缺口 |
 |---|---|---|---|---|
 | Windows | Wintun/TAP、路由/DNS/代理辅助、服务/进程辅助 | 网卡和网络修改需要 Administrator | `windows/`、`TapWindows.*` | 辅助命令退出/错误行为缺少统一表 |
-| Linux | TUN、route/rule/DNS、可选 io_uring/SYSNAT | root/CAP_NET_ADMIN | `linux/`、`TapLinux.*` | 发行版相关命令/回滚需要集成覆盖 |
+| Linux | TUN、route/rule/DNS、可选 io_uring/SYSNAT | 原生 client/server 启动要求 root；宿主机操作需相应 OS 权限 | `linux/`、`TapLinux.*` | 发行版相关命令/回滚需要集成覆盖 |
 | macOS | utun、route/DNS | 桌面隧道需要 root | `darwin/`、`TapDarwin.*` | macOS 构建不等于 iOS 扩展验证 |
 | Android | `VpnService`、protected socket、JNI callback；proxy-only 只保留最小 interface/subnet 路由，同时 native client policy 仍生效 | 用户批准 VPN；Service 持有 TUN fd | `android/` | debug 构建将 `:vpn` 合并进主进程；真机测试覆盖不足 |
 | iOS | Packet Tunnel、C callback 桥、App Group；proxy-only 只保留最小 interface/subnet 路由，同时 native client policy 仍生效 | entitlement 和 provider 持有包流 | `ios/` | CI 未端到端构建 native library 和 provider IPC |
@@ -329,7 +329,7 @@ TUI 依赖 TTY，并受 `PPP_NO_TUI` 控制。命令在 ConsoleUI 生命周期�
 | `android/CMakeLists.txt`、构建脚本 | 四个 Android `libopenppp2.so` ABI | **内部构建接口** | 硬编码第三方默认路径；无 JNI export 检查 |
 | `ios/CMakeLists.txt` | `libopenppp2_ios.a` | **实验构建接口** | 当前 Actions 不构建 |
 | `go test ./...`、`go build ./...` | Go 管理器和 Guardian 检查 | **稳定开发接口** | Guardian handler 覆盖稀疏 |
-| `flutter test` | Android/iOS 客户端 model/UI 测试 | **稳定开发接口** | PR 不跑 Android VPN 生命周期设备测试 |
+| `flutter test` | Android/iOS 客户端 model/UI 测试 | **稳定开发接口** | Android 有独立的 PR API-34 debug instrumentation job；生产跨进程 VPN 生命周期仍未验证 |
 | `scripts/run-cpp-tests.sh` | 独立 C++ CTest | **稳定开发接口** | 完整平台网络仍需集成测试 |
 | `scripts/test-runtime-contract.sh` | `hashes`、`cpp`、`dart`、`swift` 契约检查 | **稳定测试接口** | hash check 是各语言间接重复执行，而非单独 CI gate |
 | `tools/check_docs.py` | metadata、相对链接、中英文映射 | **稳定治理接口** | 不校验 anchor 或外部 URL |

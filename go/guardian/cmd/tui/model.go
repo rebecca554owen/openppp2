@@ -63,7 +63,6 @@ type model struct {
 	instances []InstanceResponse
 
 	selectedInstance   string
-	showInstanceDetail bool
 
 	logLines   []LogEntry
 	logStream  string
@@ -76,7 +75,6 @@ type model struct {
 	selectedProfile string
 	profileContent  string
 	editingProfile  bool
-	editBuffer      string
 
 	binaries     []BinaryInfo
 	discoverDir  string
@@ -84,7 +82,6 @@ type model struct {
 	showDiscover bool
 
 	err          error
-	loading      bool
 	lastRefresh  time.Time
 	connected    bool
 	statusNote   string

@@ -199,6 +199,9 @@ bool RemoveAndFlush(const fs::path& path, std::string& error,
 bool PersistImmutable(const fs::path& path, const std::string& bytes, std::size_t max_size,
     std::string& error,
     const std::function<bool(FileDurablePolicyBundleStore::Stage)>& allow_stage) {
+    if (bytes.size() > max_size) {
+        error = "durable file exceeds size limit"; return false;
+    }
     error_code ec;
     const auto status = fs::symlink_status(path, ec);
     if (!ec && !ppp::filesystem::IsNotFound(status.type())) {

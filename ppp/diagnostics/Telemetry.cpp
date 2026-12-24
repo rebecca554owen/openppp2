@@ -331,7 +331,6 @@ namespace ppp {
                         file_ = std::fopen(path.c_str(), "a");
                         if (file_) std::setbuf(file_, nullptr);
                     }
-                    path_ = path;
                 }
                 void Write(const char* line) noexcept {
                     std::lock_guard<std::mutex> lock(mutex_);
@@ -343,13 +342,11 @@ namespace ppp {
                 void Close() noexcept {
                     std::lock_guard<std::mutex> lock(mutex_);
                     if (file_) { std::fclose(file_); file_ = nullptr; }
-                    path_.clear();
                 }
                 ~FileSink() { Close(); }
             private:
                 std::mutex  mutex_;
                 std::FILE*  file_ = nullptr;
-                std::string path_;
             };
 
             class HttpOtlpExporter final {
@@ -735,15 +732,6 @@ namespace ppp {
                     cv_.notify_one();
                 }
 
-                void EnqueueSpan(const char* name, const char* session_id) {
-                    if (!running_.load()) return;
-                    std::lock_guard<std::mutex> lock(mutex_);
-                    if (!running_.load()) return;
-                    if (span_queue_.size() >= kMaxQueueSize) { dropped_spans_++; return; }
-                    span_queue_.push({NowUnixNano(), NowUnixNano(), CurrentThreadId(), name, session_id, 0, 0, 0, 0});
-                    cv_.notify_one();
-                }
-
                 void EnqueueGauge(const char* metric, int64_t value) {
                     if (!running_.load()) return;
                     TraceContext ctx{};
@@ -776,15 +764,6 @@ namespace ppp {
                     cv_.notify_one();
                 }
 
-                void SetOtlpEndpoint(const std::string& url) {
-                    std::lock_guard<std::mutex> lock(mutex_);
-                    SetOtlpEndpointLocked(url);
-                }
-
-                void SetLogFile(const std::string& path) {
-                    file_sink_.Open(path);
-                }
-
                 void RefreshConfig() {
                     std::lock_guard<std::mutex> lock(mutex_);
                     SetOtlpEndpointLocked(g_endpoint);
@@ -795,7 +774,7 @@ namespace ppp {
                     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
                     while (std::chrono::steady_clock::now() < deadline) {
                         std::unique_lock<std::mutex> lock(mutex_);
-                        if (log_queue_.empty() && counter_queue_.empty() && span_queue_.empty() && gauge_queue_.empty() && histogram_queue_.empty()) {
+                        if (!HasPendingLocked() && !dispatching_) {
                             return;
                         }
                         lock.unlock();
@@ -831,11 +810,13 @@ namespace ppp {
                             break;
                         }
 
+                        dispatching_ = true;
                         if (use_otlp_) {
                             DispatchOtlp(lock);
                         } else {
                             DispatchLocal(lock);
                         }
+                        dispatching_ = false;
                     }
                 }
 
@@ -1117,6 +1098,7 @@ namespace ppp {
                 uint64_t                      dropped_gauges_   = 0;
                 uint64_t                      dropped_histograms_ = 0;
                 bool                          use_otlp_         = false;
+                bool                          dispatching_      = false; // guarded by mutex_
                 HttpOtlpExporter              exporter_;
                 FileSink                      file_sink_;
             };

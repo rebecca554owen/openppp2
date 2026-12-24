@@ -122,7 +122,6 @@ jobs:
             "build-go-guardian.yml"
             "test.yml"
             "docs.yml"
-            "test-linux-coverage.yml"
           )
           mkdir -p artifacts
           : > build-provenance.txt
@@ -166,12 +165,16 @@ jobs:
                 printf 'lifecycle_summary=%s\n' "$lifecycle_summary" >> build-provenance.txt
                 continue
                 ;;
-              docs.yml|test-linux-coverage.yml) continue ;;
+              docs.yml) continue ;;
             esac
 
             artifact_dir="artifacts/${workflow%.yml}"
             mkdir -p "$artifact_dir"
             gh run download "$run_id" --dir "$artifact_dir"
+            if [[ "$workflow" == "build-linux-amd64.yml" && ! -s "$artifact_dir/proxy-unit-coverage/summary.txt" ]]; then
+              echo "::error::Root-linked C++ coverage report missing or empty"
+              exit 1
+            fi
             mapfile -d '' package_files < <(find "$artifact_dir" -type f \
               \( -name '*.zip' -o -name '*.tar.gz' -o -name '*.apk' \) -print0)
             if (( ${#package_files[@]} == 0 )); then

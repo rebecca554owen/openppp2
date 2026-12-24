@@ -63,7 +63,6 @@ namespace ppp {
                 }
 
                 auto self = shared_from_this();
-                std::shared_ptr<boost::asio::io_context> context = GetContext();
 
                 /**
                  * @brief Attempts virtual echo delivery and tears down transport on failure.

@@ -106,8 +106,7 @@ void FutureTailResumeContract(UInt32 irs) {
     CHECK(probe.conn.ReceiveState().ooo_bytes == 1000);
 
     probe.Segment(irs + 1, 0, 1000);
-    CHECK(!probe.callback_results.empty());
-    CHECK(probe.callback_results.front().accepted == true);
+    CHECK(!probe.callback_results.empty() && probe.callback_results.front().accepted);
 
     CHECK(probe.received.size() == 1000);
     CHECK(probe.conn.RcvNxt() == irs + 1001);
@@ -134,8 +133,7 @@ void WindowFullFrontierResumeContract(UInt32 irs) {
     CHECK(probe.conn.ReceiveState().advertised_window == 0);
 
     probe.Segment(irs + 1, 0, 1000);
-    CHECK(!probe.callback_results.empty());
-    CHECK(probe.callback_results.front().accepted == true);
+    CHECK(!probe.callback_results.empty() && probe.callback_results.front().accepted);
 
     CHECK(probe.received.size() == 1000);
     CHECK(probe.conn.RcvNxt() == irs + 1001);

@@ -236,7 +236,7 @@ namespace ppp {
                         }
                     }
 #endif
-                    owner_->xtcp_runtime_ = std::move(runtime);
+                    std::atomic_store(&owner_->xtcp_runtime_, std::move(runtime));
 #else
                     return ppp::diagnostics::SetLastError(
                         ppp::diagnostics::ErrorCode::NetworkProtocolUnsupported);
@@ -316,7 +316,7 @@ namespace ppp {
                     return ppp::diagnostics::SetLastError(ppp::diagnostics::ErrorCode::SessionOpenFailed);
                 }
                 if (owner_->tcp_stack_mode_ == ppp::app::TcpStackMode::Xtcp) {
-                    const std::shared_ptr<xtcp::XtcpRuntime> runtime = owner_->xtcp_runtime_;
+                    const std::shared_ptr<xtcp::XtcpRuntime> runtime = std::atomic_load(&owner_->xtcp_runtime_);
                     if (NULLPTR == runtime) {
                         return ppp::diagnostics::SetLastError(
                             ppp::diagnostics::ErrorCode::RuntimeInitializationFailed);
