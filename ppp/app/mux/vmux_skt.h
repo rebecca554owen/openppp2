@@ -44,8 +44,10 @@ namespace vmux {
         typedef ppp::function<void(vmux_skt*)>          DisposedEventHandler;
 
     public:
-        ActiveEventHandler                              active_event;
-        DisposedEventHandler                            disposed_event;
+        /** @brief Install the activity callback; safe to call from any strand. */
+        void                                            set_active_event(const ActiveEventHandler& handler) noexcept;
+        /** @brief Install the disposal callback; safe to call from any strand. */
+        void                                            set_disposed_event(const DisposedEventHandler& handler) noexcept;
 
     public:
         /**
@@ -110,9 +112,6 @@ namespace vmux {
         /** @brief Invoke pending connect callback once. */
         void                                            on_connected(bool ok) noexcept;
 
-        /** @brief Extract and clear one-shot connect callback. */
-        ConnectAsynchronousCallback                     clear_event() noexcept;
-
         /** @brief Track receive-side congestion and notify acceleration state. */
         bool                                            rx_congestions(int64_t value) noexcept;
 
@@ -140,7 +139,7 @@ namespace vmux {
             struct {
                 bool                                    disposed_        : 1; ///< Set when the socket has been finalized.
                 bool                                    connected_       : 1; ///< Set when the remote peer acknowledged the connection.
-                bool                                    fin_             : 1; ///< Set when a FIN command was received from peer.
+                bool                                    fin_             : 1; ///< Set when THIS side may not send any more: the local FIN went out (or is suppressed), or the flow is not established. The peer's FIN is tracked by fin_seen_.
                 bool                                    tx_acceleration_ : 1; ///< Transmit acceleration mode is active.
                 bool                                    rx_acceleration_ : 1; ///< Receive acceleration mode is active.
                 bool                                    connecton_       : 3; ///< Reserved / connection-phase sub-state.
@@ -160,7 +159,7 @@ namespace vmux {
 
         packet_queue                                    rx_queue_;          ///< Inbound payload queue pending delivery to local socket.
         int64_t                                         rx_queue_bytes_ = 0; ///< Bytes currently held in rx_queue_ (hard-cap accounting).
-        int64_t                                         rx_congestions_;    ///< Signed congestion counter; negative means backpressure applied.
+        int64_t                                         rx_congestions_ = 0; ///< Queued receive bytes pending the local socket write; drives XON/XOFF.
         uint32_t                                        fc_tx_version_ = 0;      ///< Version stamped on the next XON/XOFF this socket sends.
         uint32_t                                        fc_rx_version_ = 0;      ///< Version of the last peer XON/XOFF applied.
         bool                                            fc_rx_versioned_ = false; ///< True once a versioned peer XON/XOFF was applied.
@@ -172,6 +171,29 @@ namespace vmux {
         StrandPtr                                       tx_strand_;         ///< Optional strand serializing local socket callbacks.
 
         ConnectAsynchronousCallback                     connect_ac_;        ///< One-shot callback fired when the connect result is known.
+
+        /**
+         * @brief The three callback slots below are written from the strand that
+         *        owns the client connection and read from the mux strand. A
+         *        std::function copy or assign that runs concurrently with a read
+         *        tears the object, and the torn callback then jumps into a null
+         *        invoker -- that is the client crash seen in v2.2.7. Every copy,
+         *        assign and take of these slots runs under event_mutex_, and the
+         *        handler itself is always invoked outside the lock because it
+         *        re-enters the client connection.
+         */
+        ActiveEventHandler                              active_event_;     ///< Activity callback installed by the owner of this socket.
+        DisposedEventHandler                            disposed_event_;   ///< Disposal callback installed by the owner of this socket.
+        SynchronizationObject                           event_mutex_;      ///< Mutex guarding the three callback slots against cross-strand access.
+
+        /** @brief Copy the activity callback under the event lock. */
+        ActiveEventHandler                              copy_active_event() noexcept;
+        /** @brief Move the activity callback out of its slot and clear the slot. */
+        ActiveEventHandler                              take_active_event() noexcept;
+        /** @brief Move the disposal callback out of its slot and clear the slot. */
+        DisposedEventHandler                            take_disposed_event() noexcept;
+        /** @brief Move the one-shot connect callback out of its slot and clear the slot. */
+        ConnectAsynchronousCallback                     take_connect_event() noexcept;
 
         /**
          * @brief Weak self-reference used to safely re-acquire the socket from
