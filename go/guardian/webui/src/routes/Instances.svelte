@@ -242,10 +242,9 @@
   .instance-row:hover { border-color: #0d419d; }
   .instance-row > div:first-child, .top > div { min-width: 0; }
   .instance-row p, .top p { overflow-wrap: anywhere; word-break: break-word; }
-  .instance-meta { flex: none; white-space: nowrap; }
   .top { min-width: 0; }
   table td { overflow-wrap: anywhere; word-break: break-word; }
-  .instance-meta { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; color: #8b949e; font-size: 0.85rem; }
+  .instance-meta { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; flex: none; white-space: nowrap; color: #8b949e; font-size: 0.85rem; }
   .stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0.8rem; }
   .stat-item { background: #0d1117; border: 1px solid #21262d; border-radius: 10px; padding: 0.65rem 0.85rem; }
   .stat-label { display: block; color: #8b949e; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 0.25rem; }
