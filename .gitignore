@@ -106,6 +106,9 @@ CLAUDE.md
 .claude/
 .gitnexusignore
 dist/
+# guardian webui 的构建产物由 go:embed 打包进二进制，必须入库
+!go/guardian/webui/dist/
+!go/guardian/webui/dist/assets/
 stash-backups/
 
 # Flutter / Dart
