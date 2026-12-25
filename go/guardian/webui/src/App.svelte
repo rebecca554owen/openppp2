@@ -9,7 +9,7 @@
   import Toast from './lib/components/Toast.svelte'
   import { getToken, subscribeEvents } from './lib/api'
   import { getLang, setLang, t } from './lib/i18n.js'
-  import { isConnected } from './lib/stores'
+  import { isConnected, selectedInstance } from './lib/stores'
 
   const pages = [
     { id: 'dashboard', label: 'navDashboard', icon: 'home' },
@@ -28,6 +28,13 @@
 
   function navigate(page) {
     currentPage = page
+  }
+
+  function navigateFromSidebar(page) {
+    if (page === 'instances') {
+      selectedInstance.set('')
+    }
+    navigate(page)
   }
 
   function notify(type, title, message) {
@@ -108,7 +115,7 @@
 
     <nav>
       {#each pages as page}
-        <button class:active={currentPage === page.id} on:click={() => navigate(page.id)}>
+        <button class:active={currentPage === page.id} on:click={() => navigateFromSidebar(page.id)}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d={icon(page.icon)}></path>
           </svg>

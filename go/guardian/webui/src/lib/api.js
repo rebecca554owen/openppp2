@@ -80,6 +80,7 @@ export const removeInstance = (name) => request('DELETE', `/instances/${encodeUR
 export const startInstance = (name) => request('POST', `/instances/${encodeURIComponent(name)}/start`)
 export const stopInstance = (name) => request('POST', `/instances/${encodeURIComponent(name)}/stop`)
 export const restartInstance = (name) => request('POST', `/instances/${encodeURIComponent(name)}/restart`)
+export const getInstanceMetrics = (name) => request('GET', `/instances/${encodeURIComponent(name)}/metrics`)
 export const saveGuardianConfig = (cfg) => request('PUT', '/guardian/config', cfg)
 
 export function getInstanceLogs(name, opts = {}) {
@@ -105,6 +106,7 @@ export const getBinaries = () => request('GET', '/binaries')
 export const discoverBinaries = (dir) => request('GET', `/binaries/discover?dir=${encodeURIComponent(dir)}`)
 export const registerBinary = (path) => request('POST', '/binaries', { path })
 export const removeBinary = (id) => request('DELETE', `/binaries/${encodeURIComponent(id)}`)
+export const activateBinary = (id) => request('POST', `/binaries/${encodeURIComponent(id)}/activate`)
 
 function createSseUrl(path) {
   const url = new URL(buildUrl(path), window.location.origin)

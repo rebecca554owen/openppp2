@@ -14,6 +14,10 @@ import (
 )
 
 func main() {
+	// A child PTY closing can deliver SIGHUP to the guardian process; ignore
+	// it so stopping/restarting an instance never terminates the manager.
+	signal.Ignore(syscall.SIGHUP)
+
 	configPath := flag.String("config", "guardian.json", "path to guardian config")
 	flag.Parse()
 	resolvedConfigPath, err := filepath.Abs(*configPath)

@@ -8,17 +8,21 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+
+	"ppp/guardian/binary"
 )
 
 type GuardianConfig struct {
-	Listen             string           `json:"listen"`
-	Auth               AuthConfig       `json:"auth"`
-	Instances          []InstanceConfig `json:"instances"`
-	ProfilesDir        string           `json:"profilesDir"`
-	BinariesDir        string           `json:"binariesDir"`
-	Backup             BackupConfig     `json:"backup"`
-	LogLines           int              `json:"logLines"`
-	GeneratedJWTSecret bool             `json:"-"`
+	Listen             string              `json:"listen"`
+	Auth               AuthConfig          `json:"auth"`
+	Instances          []InstanceConfig    `json:"instances"`
+	ProfilesDir        string              `json:"profilesDir"`
+	BinariesDir        string              `json:"binariesDir"`
+	LogsDir            string              `json:"logsDir,omitempty"`
+	Binaries           []binary.BinaryInfo `json:"binaries,omitempty"`
+	Backup             BackupConfig        `json:"backup"`
+	LogLines           int                 `json:"logLines"`
+	GeneratedJWTSecret bool                `json:"-"`
 }
 
 type AuthConfig struct {
@@ -68,6 +72,7 @@ func DefaultConfig() *GuardianConfig {
 		Listen:      "127.0.0.1:18080",
 		ProfilesDir: "./profiles",
 		BinariesDir: "./binaries",
+		LogsDir:     "./logs",
 		Backup: BackupConfig{
 			Enabled:    true,
 			MaxBackups: 10,
@@ -197,6 +202,7 @@ func LoadConfig(path string) (*GuardianConfig, error) {
 			baseDir := filepath.Dir(absPath)
 			cfg.ProfilesDir = filepath.Join(baseDir, cfg.ProfilesDir)
 			cfg.BinariesDir = filepath.Join(baseDir, cfg.BinariesDir)
+			cfg.LogsDir = filepath.Join(baseDir, cfg.LogsDir)
 			cfg.Backup.Dir = filepath.Join(baseDir, cfg.Backup.Dir)
 			return cfg, nil
 		}
@@ -237,6 +243,9 @@ func LoadConfig(path string) (*GuardianConfig, error) {
 	if cfg.BinariesDir == "" {
 		cfg.BinariesDir = "./binaries"
 	}
+	if cfg.LogsDir == "" {
+		cfg.LogsDir = "./logs"
+	}
 	if cfg.Backup.Dir == "" {
 		cfg.Backup.Dir = "./backups"
 	}
@@ -249,6 +258,9 @@ func LoadConfig(path string) (*GuardianConfig, error) {
 	}
 	if cfg.BinariesDir, err = resolve(cfg.BinariesDir); err != nil {
 		return nil, fmt.Errorf("resolve binariesDir: %w", err)
+	}
+	if cfg.LogsDir, err = resolve(cfg.LogsDir); err != nil {
+		return nil, fmt.Errorf("resolve logsDir: %w", err)
 	}
 	if cfg.Backup.Dir, err = resolve(cfg.Backup.Dir); err != nil {
 		return nil, fmt.Errorf("resolve backup dir: %w", err)

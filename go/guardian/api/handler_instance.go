@@ -212,3 +212,16 @@ func (s *Server) handleInstanceLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	Success(w, logs)
 }
+
+func (s *Server) handleInstanceMetrics(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if _, err := s.instanceMgr.Status(name); err != nil {
+		Error(w, http.StatusNotFound, err.Error())
+		return
+	}
+	metrics := s.instanceMgr.Metrics(name)
+	if metrics == nil {
+		metrics = []instance.MetricPoint{}
+	}
+	Success(w, metrics)
+}

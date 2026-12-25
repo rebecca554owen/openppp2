@@ -15,8 +15,8 @@ import (
 	"time"
 )
 
-var versionRe = regexp.MustCompile(`version:\s*(\S+)`)
-var versionStrRe = regexp.MustCompile(`\b(\d+\.\d+\.\d+\.\d{4,})\b`)
+var versionRe = regexp.MustCompile(`(?i)version:\s*(\S+)`)
+var versionStrRe = regexp.MustCompile(`\b(v?\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9a-fA-F]{6,})?)\b`)
 
 func computeSHA256(path string) (string, error) {
 	file, err := os.Open(path)
@@ -35,7 +35,24 @@ func computeSHA256(path string) (string, error) {
 // passive; running the file is only done when allowExec is true, i.e. the file
 // is a plausible ppp binary located in a trusted directory.
 func detectVersion(path string, allowExec bool) string {
-	// Try strings first (faster for large binaries)
+	// Prefer the program's own --version banner: scanning an ELF with strings
+	// can match unrelated embedded library versions (for example 8.0.0).
+	// A wrapper/CLI may return a non-zero exit code after printing the banner,
+	// so ignore the exit status and only parse stdout/stderr.
+	if allowExec {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		cmd := exec.CommandContext(ctx, path, "--version")
+		var buf bytes.Buffer
+		cmd.Stdout = &buf
+		cmd.Stderr = &buf
+		_ = cmd.Run()
+		cancel()
+		if m := versionRe.FindStringSubmatch(buf.String()); m != nil {
+			return m[1]
+		}
+	}
+
+	// Passive fallback for non-executable/registered-only files.
 	if _, err := exec.LookPath("strings"); err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -49,23 +66,42 @@ func detectVersion(path string, allowExec bool) string {
 		}
 	}
 
-	if !allowExec {
-		return "unknown"
-	}
-
-	// Fallback: run the binary and parse version line
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel2()
-	cmd2 := exec.CommandContext(ctx2, path)
-	var buf2 bytes.Buffer
-	cmd2.Stdout = &buf2
-	cmd2.Stderr = &buf2
-	_ = cmd2.Run()
-	if m := versionRe.FindStringSubmatch(buf2.String()); m != nil {
-		return m[1]
-	}
-
 	return "unknown"
+}
+
+// resolveBinaryTarget lets a small launcher script (for example a wrapper that
+// invokes a bundled loader/ppp pair) declare the real payload binary via a
+// `# guardian-target=/absolute/path` comment. Size/hash/arch then describe the
+// payload instead of the wrapper script itself.
+func resolveBinaryTarget(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return path
+	}
+	buf := make([]byte, 4096)
+	n, _ := f.Read(buf)
+	_ = f.Close()
+	data := buf[:n]
+	if !bytes.HasPrefix(data, []byte("#!")) {
+		return path
+	}
+	const prefix = "# guardian-target="
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		target := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+		if target == "" || !filepath.IsAbs(target) {
+			return path
+		}
+		stat, err := os.Stat(target)
+		if err != nil || !stat.Mode().IsRegular() || stat.Mode()&0o111 == 0 {
+			return path
+		}
+		return filepath.Clean(target)
+	}
+	return path
 }
 
 func detectArch(path string) string {

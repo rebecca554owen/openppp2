@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte'
   import { instances, selectedInstance } from '../lib/stores'
-  import { createInstance, updateInstance, getInstances, getStatus, startInstance, stopInstance, restartInstance, getBinaries, getProfiles, getProfile } from '../lib/api'
+  import { createInstance, updateInstance, getInstances, getStatus, startInstance, stopInstance, restartInstance, getBinaries, getProfiles, getProfile, getInstanceMetrics } from '../lib/api'
   import { t } from '../lib/i18n.js'
   import StatusBadge from '../lib/components/StatusBadge.svelte'
   import Loading from '../lib/components/Loading.svelte'
@@ -23,6 +23,8 @@
   let binaryList = []
   let profileList = []
   let profileWarnings = []
+  let metricsByInstance = {}
+  $: trafficSummary = summarizeTraffic($instances || [], metricsByInstance)
 
   function emptyForm() {
     return {
@@ -207,11 +209,80 @@
     return `${hrs}${t('hourShort')} ${mins}${t('minuteShort')} ${secs}${t('secondShort')}`
   }
 
+  function instanceMode(instance) {
+    const args = instance.args || []
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i]
+      if (arg === '-m' || arg === '--mode' || arg === '-mode') return (args[i + 1] || '').toLowerCase()
+      if (arg.startsWith('--mode=')) return arg.slice('--mode='.length).toLowerCase()
+      if (arg.startsWith('-m=')) return arg.slice('-m='.length).toLowerCase()
+    }
+    return 'server'
+  }
+
+  function formatBytes(value) {
+    const units = ['B', 'KB', 'MB', 'GB', 'TB']
+    let v = Number(value) || 0
+    let i = 0
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++ }
+    return `${v.toFixed(i === 0 ? 0 : 2)} ${units[i]}`
+  }
+
+  function formatRate(value) {
+    return `${formatBytes(Number(value) || 0)}/s`
+  }
+
+  function summarizeTraffic(list, metrics) {
+    const entries = list.map((instance) => {
+      const points = metrics[instance.name] || []
+      const latest = Array.isArray(points) && points.length > 0 ? points[points.length - 1] : null
+      const mode = instanceMode(instance)
+      const isClient = mode === 'proxy' || mode === 'client'
+      return {
+        name: instance.name,
+        mode,
+        isClient,
+        rxBytes: Number(latest?.rxBytes) || 0,
+        txBytes: Number(latest?.txBytes) || 0,
+        rxRate: Number(latest?.rxRate) || 0,
+        txRate: Number(latest?.txRate) || 0,
+        downloadBytes: isClient ? (Number(latest?.rxBytes) || 0) : (Number(latest?.txBytes) || 0),
+        uploadBytes: isClient ? (Number(latest?.txBytes) || 0) : (Number(latest?.rxBytes) || 0),
+        downloadRate: isClient ? (Number(latest?.rxRate) || 0) : (Number(latest?.txRate) || 0),
+        uploadRate: isClient ? (Number(latest?.txRate) || 0) : (Number(latest?.rxRate) || 0),
+      }
+    })
+    const hasClient = entries.some((item) => item.isClient)
+    const counted = hasClient ? entries.filter((item) => item.isClient) : entries
+    const sum = (field) => counted.reduce((acc, item) => acc + item[field], 0)
+    const downloadBytes = sum('downloadBytes')
+    const uploadBytes = sum('uploadBytes')
+    return {
+      entries,
+      scope: hasClient ? 'client' : 'server',
+      downloadBytes,
+      uploadBytes,
+      totalBytes: downloadBytes + uploadBytes,
+      downloadRate: sum('downloadRate'),
+      uploadRate: sum('uploadRate'),
+    }
+  }
+
   async function refresh() {
     try {
       const [statusData, instanceData] = await Promise.all([getStatus(), getInstances()])
       status = statusData
-      instances.set(Array.isArray(instanceData) ? instanceData : [])
+      const list = Array.isArray(instanceData) ? instanceData : []
+      instances.set(list)
+      const metricEntries = await Promise.all(list.map(async (instance) => {
+        try {
+          const points = await getInstanceMetrics(instance.name)
+          return [instance.name, Array.isArray(points) ? points : []]
+        } catch {
+          return [instance.name, []]
+        }
+      }))
+      metricsByInstance = Object.fromEntries(metricEntries)
     } catch (error) {
       notify('error', t('dashboardRefreshFailed'), error.message)
     } finally {
@@ -271,6 +342,10 @@
       await loadModalOptions()
       editingName = ''
       form = emptyForm()
+      const activeBinary = binaryList.find((item) => item.active) || binaryList[0]
+      if (activeBinary) {
+        form.binaryId = activeBinary.id
+      }
       showTunSection = false
       showAdvancedSection = false
       profileWarnings = []
@@ -407,6 +482,29 @@
       </div>
     </div>
 
+    {#if trafficSummary.entries.length > 0}
+      <div class="card traffic-card">
+        <div class="traffic-head">
+          <div>
+            <h3>{t('trafficSummary')}</h3>
+            <small>{trafficSummary.scope === 'client' ? t('trafficSummaryClientHint') : t('trafficSummaryServerHint')}</small>
+          </div>
+        </div>
+        <div class="traffic-grid">
+          <div class="traffic-item"><span class="label">{t('downloadRate')}</span><strong>{formatRate(trafficSummary.downloadRate)}</strong></div>
+          <div class="traffic-item"><span class="label">{t('uploadRate')}</span><strong>{formatRate(trafficSummary.uploadRate)}</strong></div>
+          <div class="traffic-item"><span class="label">{t('totalDownload')}</span><strong>{formatBytes(trafficSummary.downloadBytes)}</strong></div>
+          <div class="traffic-item"><span class="label">{t('totalUpload')}</span><strong>{formatBytes(trafficSummary.uploadBytes)}</strong></div>
+          <div class="traffic-item"><span class="label">{t('totalTraffic')}</span><strong>{formatBytes(trafficSummary.totalBytes)}</strong></div>
+        </div>
+        <div class="traffic-instances">
+          {#each trafficSummary.entries as item}
+            <span class="chip">{item.name} ({item.mode}): ↓ {formatRate(item.downloadRate)} / ↑ {formatRate(item.uploadRate)} · {formatBytes(item.downloadBytes + item.uploadBytes)}</span>
+          {/each}
+        </div>
+      </div>
+    {/if}
+
     {#if (status?.binariesCount ?? 0) === 0}
       <div class="card hint-card">
         <strong>{t('dashboardNoBinary')}</strong>
@@ -423,7 +521,7 @@
             <div class="card-head">
               <div>
                 <h3>{instance.name}</h3>
-                <small>{instance.binary}</small>
+                <small title={instance.binary}>{instance.binary}</small>
               </div>
               <StatusBadge running={instance.running} crashed={!instance.running && !!instance.lastExit && !instance.lastExit.success} />
             </div>
@@ -444,6 +542,8 @@
                 {#if instance.runtimeStats.sessions}<span class="chip">{t('sessions')}: {instance.runtimeStats.sessions}</span>{/if}
                 {#if instance.runtimeStats.tx}<span class="chip">{t('tx')}: {instance.runtimeStats.tx}</span>{/if}
                 {#if instance.runtimeStats.rx}<span class="chip">{t('rx')}: {instance.runtimeStats.rx}</span>{/if}
+                {#if instance.runtimeStats.rx_total}<span class="chip">{t('totalRx')}: {instance.runtimeStats.rx_total}</span>{/if}
+                {#if instance.runtimeStats.tx_total}<span class="chip">{t('totalTx')}: {instance.runtimeStats.tx_total}</span>{/if}
                 {#if instance.runtimeStats['in']}<span class="chip">IN: {instance.runtimeStats['in']}</span>{/if}
                 {#if instance.runtimeStats.out}<span class="chip">OUT: {instance.runtimeStats.out}</span>{/if}
               </div>
@@ -604,8 +704,16 @@
   .instance-card { cursor: pointer; display: grid; gap: 1rem; }
   .instance-card:hover { border-color: #58a6ff; }
   .card-head { justify-content: space-between; gap: 1rem; align-items: flex-start; }
+  .card-head > div { min-width: 0; }
+  .card-head small { display: block; overflow-wrap: anywhere; word-break: break-word; }
   h3 { margin: 0 0 0.3rem; }
   .meta { flex-direction: column; gap: 0.35rem; color: #c9d1d9; font-size: 0.9rem; }
+  .traffic-card { display: grid; gap: 0.9rem; }
+  .traffic-head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
+  .traffic-head small { color: #8b949e; }
+  .traffic-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.75rem; }
+  .traffic-item { background: #0d1117; border: 1px solid #21262d; border-radius: 10px; padding: 0.65rem 0.85rem; display: grid; gap: 0.25rem; }
+  .traffic-instances { display: flex; flex-wrap: wrap; gap: 0.45rem; }
   .stats-row { display: flex; flex-wrap: wrap; gap: 0.45rem; }
   .chip { background: #0d1117; border: 1px solid #21262d; border-radius: 8px; padding: 0.25rem 0.6rem; font-size: 0.78rem; color: #c9d1d9; font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace; }
   .actions { gap: 0.65rem; }
