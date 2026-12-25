@@ -954,7 +954,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
 
             AdaptiveCreditBatch credit_batch{now, count_live_carriers()};
             for (const vmux_linklayer_ptr& link : rx_links_) {
-                if (!link || !link->schedulable() || !link->path_runtime_counters_) continue;
+                if (!link || !link->usable() || !link->path_runtime_counters_) continue;
                 const auto telemetry = get_link_telemetry(*link, now);
                 const auto& counters = *link->path_runtime_counters_;
                 ppp::app::multipath::RuntimeCarrierState carrier;
@@ -1043,7 +1043,11 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         // safely visible here.
         std::size_t active_links = 0;
         for (const vmux_linklayer_ptr& linklayer : rx_links_) {
-            if (NULLPTR != linklayer && linklayer->schedulable()) {
+            // usable() also consults the transport: a carrier whose socket died
+            // before its exit was delivered must not be reported as active,
+            // otherwise the runtime claims a healthy link count while the data
+            // path is dead.
+            if (NULLPTR != linklayer && linklayer->usable()) {
                 ++active_links;
             }
         }
@@ -1424,6 +1428,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             }
             rtx_.Clear();
             rtx_pending_.clear();
+            released_flow_rtx_ticks_.clear();
             ack_trackers_.clear();
             ack_pending_cids_.clear();
             ack_partial_pending_ = false;
@@ -1431,12 +1436,20 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             ack_pending_count_ = 0;
             ack_first_pending_tick_ = 0;
             srtt_ms_ = 0;
-            fec_encoder_.Reset(now_tick());
-            fec_groups_.clear();
-            fec_frame_cache_.clear();
-            fec_frame_cache_order_.clear();
-            fec_frame_cache_bytes_ = 0;
-            fec_flush_due_ = false;
+            {
+                std::lock_guard<std::mutex> enc_scope(fec_encoder_mutex_);
+                fec_tx_groups_.clear();
+                fec_pending_payloads_.clear();
+                fec_pending_bytes_ = 0;
+                fec_flush_due_ = false;
+            }
+            {
+                std::lock_guard<std::recursive_mutex> rx_scope(fec_rx_mutex_);
+                fec_groups_.clear();
+                fec_frame_cache_.clear();
+                fec_frame_cache_order_.clear();
+                fec_frame_cache_bytes_ = 0;
+            }
             break;
         }
 
@@ -1458,6 +1471,9 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
 
             IMuxTransportPtr& connection = linklayer->connection;
             if (NULLPTR != connection) {
+                // Same reason as in on_link_exit(): drain the local receive queue
+                // before the socket closes so the peer sees FIN, not RST.
+                drain_carrier_receive(connection);
                 connection->Dispose();
             }
         }
@@ -1514,7 +1530,11 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             if (NULLPTR == link || link == except) {
                 continue;
             }
-            if (link->schedulable()) {
+            // usable() additionally requires the carrier transport to be alive: a
+            // carrier whose socket died while its exit was never delivered must
+            // not keep the session alive, otherwise the session hangs forever
+            // instead of being rebuilt.
+            if (link->usable()) {
                 ++live;
             }
         }
@@ -1541,6 +1561,34 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             link.write_high_water_updated_ms_ = now;
         }
         return window.high_water_bytes;
+    }
+
+    /**
+     * @brief Drains the carrier's local receive queue before it is closed.
+     *
+     * @details A socket that still holds unread bytes at close() time makes the
+     *          kernel emit RST instead of FIN.  The peer then reports the carrier
+     *          as failed, discards the bytes it had not read yet and tears the
+     *          whole mux session down -- even when the carrier was closing after a
+     *          perfectly normal end of stream.  Draining the unread bytes first
+     *          lets close() emit FIN, so the peer observes a clean EOF.
+     *
+     * @param connection Carrier transport to drain.
+     * @return None.
+     * @note Only bytes this side received and no longer needs are discarded; the
+     *       send direction is untouched.
+     */
+    void vmux_net::drain_carrier_receive(const IMuxTransportPtr& connection) noexcept {
+        if (NULLPTR == connection) {
+            return;
+        }
+        ITransmissionPtr transmission = connection->GetTransmission();
+        if (NULLPTR == transmission) {
+            return;
+        }
+        if (transmission->DrainReceive()) {
+            ppp::telemetry::Count("mux.link.drain_receive", 1);
+        }
     }
 
     bool vmux_net::link_has_byte_credit(const vmux_linklayer_ptr& linklayer, int packet_length) noexcept {
@@ -1611,7 +1659,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         if (!base_.acceleration_) return local_credit;
 
         const auto transmission = link.connection ? link.connection->GetTransmission() : nullptr;
-        if (!transmission || !link.schedulable()) return 0;
+        if (!transmission || !link.usable()) return 0;
         // These tickets include writes already posted but not yet enqueued on
         // the carrier strand. Peer ACKs and the physical socket have distinct budgets.
         const auto items = link.drain_.inflight();
@@ -2012,7 +2060,14 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
 
     void vmux_net::on_link_exit(const vmux_linklayer_ptr& linklayer, const char* reason,
         std::uint32_t error_code) noexcept {
+        const char* why = (reason != NULLPTR && reason[0] != '\0') ? reason : "unspecified";
         if (base_.disposed_.load(std::memory_order_acquire)) {
+            // The session is already being torn down, so there is nothing left
+            // to isolate. This used to return silently, which made a lost
+            // carrier exit indistinguishable from a healthy one.
+            ppp::telemetry::Count("mux.link.exit.session_disposed", 1);
+            ppp::telemetry::Log(Level::kInfo, "mux",
+                "carrier exit ignored reason=%s (session already disposed)", why);
             return;
         }
 
@@ -2022,13 +2077,15 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         const bool planned_retirement = linklayer && linklayer->drain_.retiring();
         if (NULLPTR != linklayer) {
             if (linklayer->exited_) {
+                ppp::telemetry::Count("mux.link.exit.duplicate", 1);
+                ppp::telemetry::Log(Level::kInfo, "mux",
+                    "carrier exit ignored reason=%s (carrier already exited)", why);
                 return;
             }
             linklayer->exited_ = true;
             linklayer->drain_.BeginRetire();
         }
 
-        const char* why = (reason != NULLPTR && reason[0] != '\0') ? reason : "unspecified";
         const size_t remaining = count_live_carriers(linklayer);
 
         ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "mux",
@@ -2045,6 +2102,11 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                 try { link_exit_callback_(linklayer->connection->GetTransmission(), planned_retirement); }
                 catch (...) {}
             }
+            // Drain the receive queue first: a carrier that closes with
+            // unread bytes queued makes the kernel emit RST, and the peer then
+            // treats a normal end of stream as a failure and tears the whole
+            // session down.
+            drain_carrier_receive(linklayer->connection);
             linklayer->connection->Dispose();
         }
 
@@ -2301,11 +2363,19 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             }
 
             if (fx.queue.empty()) {
-                fx.active = false;
-                fx.deficit = 0;
-                fx.quantum_due = true;
-                fx.visit_count = 0;
-                // Leave empty context; cleaned on next miss or finalize.
+                if (fx.bytes == 0 && !fx.rtx_parked) {
+                    // The flow has no queued TX work and is not parked on the
+                    // retransmit window: erase the empty context instead of
+                    // keeping one entry per completed flow for the lifetime
+                    // of the session (saw 7k+ stale entries under churn).
+                    tx_flows_.erase(it);
+                }
+                else {
+                    fx.active = false;
+                    fx.deficit = 0;
+                    fx.quantum_due = true;
+                    fx.visit_count = 0;
+                }
             }
             else if (fx.queue.front().length <= 0 ||
                 fx.deficit >= static_cast<int64_t>(fx.queue.front().length)) {
@@ -2893,7 +2963,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         // Reliability control frames are unordered in both modes: handle them
         // inline before any sequence-space reasoning (they carry seq=0).
         if (is_reliability_control(h->cmd)) {
-            if (!packet_input(h->cmd, (Byte*)h, length, now, owner)) {
+            if (!packet_input(h->cmd, (Byte*)h, length, now, owner, nullptr, linklayer)) {
                 ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::ProtocolPacketActionInvalid);
                 return false;
             }
@@ -2906,7 +2976,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         const auto source = linklayer && !fec_recovered ? linklayer->path_runtime_counters_ : nullptr;
         uint32_t seq = ntohl(h->seq);
         if (status_.rx_ack_ == seq) {
-            if (packet_input(h->cmd, (Byte*)h, length, now, owner, source)) {
+            if (packet_input(h->cmd, (Byte*)h, length, now, owner, source, linklayer)) {
                 status_.rx_ack_++;
             }
             else {
@@ -2924,7 +2994,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
 
                     note_flow_unbuffered(static_cast<size_t>(i.length));
 
-                    if (packet_input(p->cmd, (Byte*)p, i.length, now, i.buffer, i.source)) {
+                    if (packet_input(p->cmd, (Byte*)p, i.length, now, i.buffer, i.source, linklayer)) {
                         status_.rx_ack_++;
                     }
                     else {
@@ -3024,8 +3094,17 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         }
         else {
             // Stale/duplicate (already delivered): with reliability negotiated
-            // this is an expected retransmit duplicate — drop it silently.
+            // this is an expected retransmit duplicate. The peer retransmits
+            // precisely because it has NOT seen our acknowledgement for that
+            // frame -- the ACK was lost, or it was queued behind bulk data on
+            // a congested carrier and arrived too late. Answering the
+            // duplicate is what makes that recoverable: without it the peer
+            // keeps the frame in its retransmit buffer, retransmits it until
+            // its attempt budget runs out, and then resets the flow -- killing
+            // every unrelated transfer in flight.
             if (reliability_on_) {
+                ppp::telemetry::Count("mux.rx.compat.reack", 1);
+                reack_delivered(0, seq, now);
                 active(now);
                 linklayer_update(linklayer);
                 return true;
@@ -3068,7 +3147,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
     /**
      * @brief Dispatches an incoming vmux command frame to its handler.
      */
-    bool vmux_net::packet_input(Byte cmd, Byte* buffer, int buffer_size, uint64_t now, const std::shared_ptr<Byte>& owner, const std::shared_ptr<vmux_linklayer::PathRuntimeCounters>& source) noexcept {
+    bool vmux_net::packet_input(Byte cmd, Byte* buffer, int buffer_size, uint64_t now, const std::shared_ptr<Byte>& owner, const std::shared_ptr<vmux_linklayer::PathRuntimeCounters>& source, const vmux_linklayer_ptr& linklayer) noexcept {
         buffer_size -= sizeof(vmux_hdr);
         if (buffer_size < 0) {
             ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::ProtocolFrameInvalid);
@@ -3166,7 +3245,10 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             active(now);
         }
         elif(cmd == cmd_fec) {
-            packet_input_fec(NULLPTR, buffer, buffer_size, now);
+            // The linklayer the parity arrived on is handed on: a frame that
+            // is recovered from it enters the reorder buffer on that carrier,
+            // and the carrier backpressure has to know about it.
+            packet_input_fec(linklayer, buffer, buffer_size, now);
             active(now);
         }
         else {
@@ -3254,10 +3336,46 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         ppp::telemetry::Count("mux.debug.mode_set.accept", 1);
     }
 
+    /**
+     * @brief Releases a flow context once its FIN has been delivered and drained.
+     */
+    void vmux_net::maybe_release_flow(uint32_t connection_id, flow_rx_context& fx) noexcept {
+        if (fx.fin_seen_ && fx.flow_reorder_.empty()) {
+            // Remember the last delivered DSN before the context is gone: the
+            // peer retransmits its FIN until the acknowledgement arrives, and
+            // that acknowledgement can be lost. The retransmitted FIN must be
+            // acknowledged again, not treated as the first frame of a new flow.
+            remember_closed_flow(connection_id,
+                fx.flow_rx_next_ > 0 ? fx.flow_rx_next_ - 1 : 0, now_tick());
+            flows_.erase(connection_id);
+            // The send-side DSN counter is NOT erased here. The two directions
+            // of a flow have independent DSN spaces but share the connection
+            // id, and the receive side finishing does not mean the send side
+            // is done: the peer half-closed, we may still have a whole
+            // response to send. Erasing tx_flow_seq_ here restarts our DSN
+            // numbering at one, so the frames we send afterwards collide with
+            // the frames we already sent -- the peer sees them as duplicates
+            // and drops them, including our FIN, which then never gets
+            // acknowledged and burns its retransmit budget. The counter lives
+            // as long as the socket does (release_connection erases it).
+            //
+            // The same holds for the send-side protection: the peer closed
+            // ITS send direction, ours is still open. The response frames we
+            // send from now on need the retransmit buffer and the send-side
+            // FEC group of this flow. Releasing them here left the response
+            // of a half-closed flow with neither protection, and the frames
+            // the peer never received were silently dropped instead of being
+            // retransmitted.
+            const ppp::app::mux::MuxFlowSendRelease release{ true, false, false };
+            release_flow_reliability_state(connection_id,
+                ppp::app::mux::MuxKeepFlowSendProtection(release));
+        }
+    }
+
     void vmux_net::rx_pause_link(const vmux_linklayer_ptr& linklayer) noexcept {
         // A retiring carrier may still hold the missing frame and must keep
         // draining its receive side; only pause carriers that stay scheduled.
-        if (NULLPTR == linklayer || !linklayer->schedulable() ||
+        if (NULLPTR == linklayer || !linklayer->usable() ||
             linklayer->rx_paused_.load(std::memory_order_acquire)) {
             return;
         }
@@ -3297,7 +3415,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         // the hard bound instead of deadlocking the session.
         size_t paused_live = 0;
         for (const vmux_linklayer_ptr& link : rx_paused_links_) {
-            if (NULLPTR != link && link->schedulable() && link->rx_paused_.load(std::memory_order_acquire)) {
+            if (NULLPTR != link && link->usable() && link->rx_paused_.load(std::memory_order_acquire)) {
                 ++paused_live;
             }
         }
@@ -3416,7 +3534,13 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             flows_.erase(fit);
         }
         tx_flow_seq_.erase(connection_id);
-        release_flow_reliability_state(connection_id);
+        // A failed flow is dead: its frames are gone and can never be
+        // retransmitted, so the send-side protection goes with it. The
+        // policy is asked anyway, so the two release paths cannot drift
+        // apart: the failed flag decides the outcome on its own.
+        const ppp::app::mux::MuxFlowSendRelease release{ false, false, true };
+        release_flow_reliability_state(connection_id,
+            ppp::app::mux::MuxKeepFlowSendProtection(release));
 
         // Drop any remaining TX frames for this cid so a failed flow does not
         // keep consuming DRR send budget or retain memory in the TX queue.
@@ -3490,7 +3614,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                     }
                 }
             }
-            if (!packet_input(cmd, (Byte*)h, length, now, owner)) {
+            if (!packet_input(cmd, (Byte*)h, length, now, owner, nullptr, linklayer)) {
                 ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::ProtocolPacketActionInvalid);
                 return false;
             }
@@ -3514,6 +3638,51 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             intent_opening_frames_.erase(opening);
         }
 
+        // A flow whose FIN was already delivered can still be retransmitted by
+        // the peer: the acknowledgement of that FIN can be lost. Answer it with
+        // another acknowledgement instead of re-creating a flow context -- a new
+        // context would restart the DSN frontier at one, and the retransmitted
+        // frame would then sit in the reorder buffer forever, unanswered,
+        // until the peer's attempt budget runs out and it resets the flow.
+        {
+            const auto closed = closed_flows_.find(cid);
+            if (closed != closed_flows_.end()) {
+                if (now >= closed->second.tick &&
+                    (now - closed->second.tick) > (uint64_t)PPP_MUX_CLOSED_FLOW_LIFETIME_MS) {
+                    // Too old to be a retransmission: the connection id may
+                    // have been reused by now.
+                    closed_flows_.erase(closed);
+                }
+                else {
+                    if (seq <= closed->second.last_dsn) {
+                        ppp::telemetry::Count("mux.rx.closed_flow.reack", 1);
+                        // Acknowledge with the flow's real delivery frontier,
+                        // not with the sequence that happened to be
+                        // retransmitted: the tracker for this flow is gone, so
+                        // the frontier is the only thing that can release the
+                        // peer's whole retained set. Answering with the
+                        // retransmitted sequence alone would leave the later
+                        // frames of the flow retained on the peer side, which
+                        // then burns its attempt budget.
+                        acknowledge_closed_flow(cid, closed->second.last_dsn, now);
+                    }
+                    else {
+                        // Beyond the last delivered DSN of a closed flow: not
+                        // a retransmission. Drop it WITHOUT acknowledging, so
+                        // the peer keeps its copy of data that was never taken
+                        // here.
+                        ppp::telemetry::Count("mux.rx.closed_flow.drop", 1);
+                        // ... but tell the peer the flow is gone, so it stops
+                        // retransmitting into the void.
+                        refuse_flow(cid);
+                    }
+                    active(now);
+                    linklayer_update(linklayer);
+                    return true;
+                }
+            }
+        }
+
         flow_rx_context* fxp = try_get_or_create_flow(cid);
         if (NULLPTR == fxp) {
             active(now);
@@ -3531,7 +3700,14 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         const auto source = linklayer && !fec_recovered ? linklayer->path_runtime_counters_ : nullptr;
         if (seq == fx.flow_rx_next_) {
             // In-order: deliver immediately, then replay any contiguous buffered frames.
-            if (!packet_input(cmd, (Byte*)h, length, now, owner, source)) {
+            // Record the ACK space BEFORE maybe_release_flow(): a FIN frame
+            // releases the flow in this same tick and the release path retires
+            // the tracker after its final ACK.
+            note_ack_pending(cid, seq, now);
+            if (cmd == cmd_fin) {
+                fx.fin_seen_ = true;
+            }
+            if (!packet_input(cmd, (Byte*)h, length, now, owner, source, linklayer)) {
                 return false;
             }
             fx.flow_rx_next_++;
@@ -3542,6 +3718,9 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                     note_flow_unbuffered((size_t)pk.length); // keeps the session and aggregate counters in step
                     vmux_hdr* ph = (vmux_hdr*)pk.buffer.get();
                     Byte pcmd = ph->cmd;
+                    if (pcmd == cmd_fin) {
+                        fx.fin_seen_ = true;
+                    }
                     if (!packet_input(pcmd, (Byte*)ph, pk.length, now, pk.buffer, pk.source)) {
                         return false;
                     }
@@ -3561,6 +3740,11 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             active(now);
             linklayer_update(linklayer);
             note_inbound_reliability_frame(linklayer, owner, h, length, now, fec_recovered);
+            // The end of the stream was delivered and acknowledged: the receive
+            // context of the flow can go (the send-side protection stays, see
+            // maybe_release_flow()). Record the ACK first so the FIN is still
+            // reported to the peer before the tracker is dropped.
+            maybe_release_flow(cid, fx);
             return true;
         }
         elif(packet_less<uint32_t>::after(seq, fx.flow_rx_next_)) {
@@ -3666,6 +3850,9 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                 (size_t)length,
                 flow_hard_cap,
                 entry_cap);
+            // Accepted by the reorder buffer (or an already-buffered duplicate):
+            // the peer holds this DSN until it hears an ACK for it.
+            note_ack_pending(cid, seq, now);
             if (inserted) {
                 note_flow_buffered((size_t)length);
                 fx.oldest_buffered_tick_ = ppp::app::mux::MuxGapClockOnBuffered(fx.oldest_buffered_tick_, now);
@@ -3685,7 +3872,15 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             return true;
         }
         else {
-            // Stale/duplicate (before flow_rx_next_): drop, not an error.
+            // Stale/duplicate (before flow_rx_next_): the frame was already
+            // delivered, so it is not an error. The peer is retransmitting it
+            // because our acknowledgement was lost or delayed; answer again
+            // so it can release its copy instead of burning its attempt
+            // budget and resetting the flow.
+            if (reliability_on_) {
+                ppp::telemetry::Count("mux.rx.flow.reack", 1);
+                reack_delivered(cid, seq, now);
+            }
             active(now);
             if (packet_less<uint32_t>::after(fx.flow_rx_next_, seq)) {
                 note_inbound_reliability_frame(linklayer, owner, h, length, now, fec_recovered);
@@ -3705,10 +3900,11 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         }
 
         // With reliability negotiated, retransmission fills gaps first; use the
-        // wider reliability gap timeout as the final backstop.
-        const uint64_t gap_timeout = (reliability_on_ && reliability_gap_timeout_ms_ > 0)
-            ? reliability_gap_timeout_ms_
-            : flow_reorder_timeout_;
+        // wider reliability gap timeout as the final backstop. The timeout also
+        // has to outlast the peer's whole retransmit window: a receiver that
+        // gives up while the sender is still legitimately retrying tears the
+        // direction down and nullifies the reliability layer.
+        const uint64_t gap_timeout = effective_gap_timeout();
 
         // Collect first: fail_flow erases from flows_ while we iterate.
         ppp::vector<uint32_t> expired;
@@ -3745,13 +3941,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             return;
         }
 
-        uint64_t timeout = flow_reorder_timeout_;
-        if (timeout == 0) {
-            timeout = (uint64_t)PPP_MUX_FLOW_REORDER_TIMEOUT;
-        }
-        if (reliability_on_ && reliability_gap_timeout_ms_ > 0) {
-            timeout = reliability_gap_timeout_ms_;
-        }
+        const uint64_t timeout = effective_gap_timeout();
         if ((now - rx_gap_oldest_tick_) <= timeout) {
             return;
         }
@@ -3804,6 +3994,11 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             const int fec_group = AppConfiguration->mux.fec.group;
             const int fec_flush = AppConfiguration->mux.fec.flush;
             fec_group_k_ = (fec_group > 0) ? fec_group : PPP_MUX_FEC_GROUP;
+            if (fec_group_k_ > PPP_MUX_FEC_MAX_GROUP) {
+                // The entry count of a group travels in one byte: a bigger
+                // group could not be encoded at all.
+                fec_group_k_ = PPP_MUX_FEC_MAX_GROUP;
+            }
             fec_flush_ms_ = (fec_flush > 0) ? (uint64_t)fec_flush : (uint64_t)PPP_MUX_FEC_FLUSH;
         }
 
@@ -3836,10 +4031,16 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         const uint32_t seq = ntohl(h->seq);
         if (ordering_mode_ == ordering_flow_v2) {
             // flow_v2: only per-flow data frames participate in the DSN spaces.
+            // ACK accounting happens AFTER packet_input_flow() accepts the
+            // frame (in-order / buffered / re-acked). Recording it here for
+            // every arriving frame leaked one tracker for every frame that was
+            // later dropped or refused (closed-flow FIN, flow cap, reorder
+            // drop): those trackers were never marked released, filled the
+            // 4096-space cap and stopped ACKs for every new flow (session-wide
+            // data-plane stall until restart).
             if (!is_per_flow_data(cmd)) {
                 return;
             }
-            note_ack_pending(cid, seq, now);
             if (!fec_recovered) {
                 fec_note_received(linklayer, cid, seq, frame, length, now);
             }
@@ -3859,11 +4060,15 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         }
 
         const uint32_t key_cid = (ordering_mode_ == ordering_compat) ? 0u : connection_id;
-        if (ack_trackers_.size() >= (size_t)PPP_MUX_FLOW_MAX_CONTEXTS && ack_trackers_.find(key_cid) == ack_trackers_.end()) {
+        if (ack_trackers_.size() >= (size_t)PPP_MUX_FLOW_MAX_CONTEXTS &&
+            ack_trackers_.find(key_cid) == ack_trackers_.end()) {
             ppp::telemetry::Count("mux.ack.tracker.cap", 1);
             return; // Bound tracker growth from forged connection ids.
         }
         ppp::app::mux::MuxAckTracker& tracker = ack_trackers_[key_cid];
+        // The space is live again: whatever it had queued for its final ACK is
+        // no longer final, so its tracker must not be retired after one report.
+        ack_retire_after_report_.erase(key_cid);
         const bool full_pending_block = tracker.Add(seq, (size_t)PPP_MUX_ACK_MAX_RANGES);
         if (ack_pending_count_ == 0) {
             ack_first_pending_tick_ = now;
@@ -3964,6 +4169,11 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             const auto found = ack_trackers_.find(cid);
             if (found != ack_trackers_.end()) found->second.MarkReported();
             ack_pending_cids_.erase(cid);
+            // A released flow space that only kept its tracker to carry this
+            // final ACK is dropped now that the ACK really left.
+            if (ack_retire_after_report_.erase(cid) != 0) {
+                ack_trackers_.erase(cid);
+            }
         }
         ack_block_cursor_ = selected_ids.back();
         ack_partial_pending_ = !ack_pending_cids_.empty();
@@ -4041,6 +4251,40 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         }
     }
 
+    void vmux_net::reack_delivered(uint32_t connection_id, uint32_t seq, uint64_t now) noexcept {
+        if (!reliability_on_) {
+            return;
+        }
+
+        const uint32_t key_cid = (ordering_mode_ == ordering_compat) ? 0u : connection_id;
+        if (ack_trackers_.size() >= (size_t)PPP_MUX_FLOW_MAX_CONTEXTS &&
+            ack_trackers_.find(key_cid) == ack_trackers_.end()) {
+            ppp::telemetry::Count("mux.ack.tracker.cap", 1);
+            return;
+        }
+        const bool reack_released = ordering_mode_ == ordering_flow_v2 &&
+            flows_.find(connection_id) == flows_.end();
+        ppp::app::mux::MuxAckTracker& tracker = ack_trackers_[key_cid];
+        // The sequence is already part of the tracker's delivered set; adding
+        // it again is idempotent and keeps the cumulative frontier correct.
+        const bool full_pending_block = tracker.Add(seq, (size_t)PPP_MUX_ACK_MAX_RANGES);
+        if (ack_pending_count_ == 0) {
+            ack_first_pending_tick_ = now;
+        }
+        ppp::telemetry::Count("mux.ack.reack", 1);
+        ack_pending_count_++;
+        ack_pending_cids_.emplace(key_cid);
+        // The peer is waiting for exactly this answer, so it must not wait for
+        // the delayed-ACK window.
+        maybe_send_ack(now, true || full_pending_block);
+        if (reack_released) {
+            // Duplicate of a flow this side already released: the tracker is
+            // transient, erase it as soon as this forced answer is queued.
+            if (auto it = ack_trackers_.find(key_cid); it != ack_trackers_.end()) {
+                ack_trackers_.erase(it);
+            }
+        }
+    }
 
     void vmux_net::packet_input_ack(Byte* buffer, int buffer_size, uint64_t now) noexcept {
         if (!reliability_on_) {
@@ -4156,6 +4400,12 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             retransmit_pending(now);
         }
 
+        // Frames that spent their attempt budget are reaped here as well: an
+        // ACK is a checkpoint of the peer's progress, and a hole it cannot
+        // fill may never get another ACK, so waiting for the next maintenance
+        // tick would leave the flow parked on a dead frame.
+        fail_exhausted_frames(now);
+
         // An ACK returns both session-window and adaptive carrier credit.
         if (rtx_.bytes() < rtx_bytes_before) {
             const bool unparked = drr_unpark_all();
@@ -4198,7 +4448,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         }
 
         const uint64_t key = ppp::app::mux::MuxRetransmitBuffer::Key(key_cid, ntohl(h->seq));
-        if (NULLPTR != rtx_.Find(key)) {
+        if (rtx_.Contains(key)) {
             return 0; // A retransmission, not a first send.
         }
         return (size_t)packet_length;
@@ -4220,12 +4470,24 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         // keeps the session alive; the ACK that frees bytes resumes the flow.
         const bool per_flow = (ordering_mode_ == ordering_flow_v2);
         const uint32_t cid = peek_connection_id(packet.buffer, packet.length);
-        const ppp::app::mux::MuxTxAdmit admit = ppp::app::mux::AdmitTxFrame(
-            rtx_.bytes(),
-            per_flow ? rtx_.CidBytes(cid) : 0,
-            charge,
-            rtx_cap_bytes_,
-            per_flow ? rtx_flow_window_bytes_ : 0);
+        auto admit_now = [&]() noexcept {
+            return ppp::app::mux::AdmitTxFrame(
+                rtx_.bytes(),
+                per_flow ? rtx_.CidBytes(cid) : 0,
+                charge,
+                rtx_cap_bytes_,
+                per_flow ? rtx_flow_window_bytes_ : 0);
+        };
+        ppp::app::mux::MuxTxAdmit admit = admit_now();
+        if (admit != ppp::app::mux::MuxTxAdmit::Send && !released_flow_rtx_ticks_.empty()) {
+            // A burst of locally released flows can leave more than a session
+            // window of unacked rtx bytes inside the linger. Rather than park
+            // every new flow until the full linger expires, reclaim the oldest
+            // released-flow bytes now and retry the admission check.
+            if (reclaim_released_flow_rtx(now_tick(), released_flow_rtx_pressure_ms_)) {
+                admit = admit_now();
+            }
+        }
         if (admit == ppp::app::mux::MuxTxAdmit::Send) {
             return false;
         }
@@ -4375,20 +4637,17 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                     static_cast<unsigned long long>(entry->retry_delay_ms));
             };
             if (entry->attempts >= rtx_max_attempts_) {
-                // Unrecoverable frame: degrade exactly like an unrecovered gap.
-                const auto last = std::find_if(rx_links_.begin(), rx_links_.end(), [&](const auto& link) {
-                    return link && link->id_ == entry->last_link_id;
-                });
-                trace_retry("exhausted", last == rx_links_.end() ? nullptr : *last);
-                ppp::telemetry::Count("mux.rtx.exhausted", 1);
-                const uint32_t cid = ppp::app::mux::MuxRetransmitBuffer::KeyCid(key);
-                if (ordering_mode_ == ordering_flow_v2) {
-                    fail_flow(cid, "rtx_exhausted");
+                // The attempt budget is spent, but the frame is not dead yet:
+                // it stays alive until the fail deadline (enforced by
+                // fail_exhausted_frames() through CollectExhausted()'s
+                // min_age floor) and is re-sent on a relaxed cadence, so the
+                // peer keeps seeing the hole and the carrier keeps getting a
+                // chance to drain. Failing the flow on the attempt count alone
+                // kills a connection the carrier was about to deliver.
+                if (now < entry->last_sent_tick ||
+                    (now - entry->last_sent_tick) < rtx_exhausted_backoff_ms_) {
                     continue;
                 }
-
-                close_exec();
-                return;
             }
 
             // Pick any free link with byte credit; retransmissions keep the
@@ -4422,7 +4681,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                 });
                 if (!alternative_fits) chosen = tx_link_pick(entry->length, false, 0, intent);
             }
-            if (NULLPTR == chosen || !chosen->schedulable()) {
+            if (NULLPTR == chosen || !chosen->usable()) {
                 break; // Reserve the next credit for this hole, not a later, smaller frame.
             }
 
@@ -4456,6 +4715,238 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             --burst;
         }
         rtx_pending_.erase(rtx_pending_.begin(), rtx_pending_.begin() + consumed);
+    }
+
+    uint64_t vmux_net::rtx_fail_after_ms() const noexcept {
+        // The sender's fail deadline: the attempt budget has to be spent
+        // first (which already takes at least the full backoff window), and
+        // the grace floor keeps a congested carrier from being declared dead
+        // while it is still making progress.
+        const uint64_t budget = ppp::app::mux::MuxRetransmitBuffer::TotalBackoffWindow(
+            current_pto(), rtx_max_attempts_, (uint64_t)PPP_MUX_RELIABILITY_PTO_MAX);
+        return (rtx_fail_grace_ms_ > budget) ? rtx_fail_grace_ms_ : budget;
+    }
+
+    uint64_t vmux_net::effective_gap_timeout() const noexcept {
+        uint64_t timeout = flow_reorder_timeout_;
+        if (timeout == 0) {
+            timeout = (uint64_t)PPP_MUX_FLOW_REORDER_TIMEOUT;
+        }
+        if (!reliability_on_) {
+            // Without the reliability sub-protocol the peer does not
+            // retransmit at all, so there is no retransmit window to wait
+            // for: the configured timeout stands. Raising it here would
+            // stretch every gap to tens of seconds for no reason.
+            return timeout;
+        }
+        if (reliability_gap_timeout_ms_ > 0) {
+            timeout = reliability_gap_timeout_ms_;
+        }
+
+        // The peer keeps retrying until its fail deadline, so the receiver must
+        // outlast that deadline: otherwise the receiver evicts a flow the
+        // sender is still legitimately retrying, and the two sides race. The
+        // sender failing its own flow is the clean outcome, so the receiver
+        // gets a margin on top of the sender's deadline.
+        const uint64_t peer_window = rtx_fail_after_ms() + rtx_fail_margin_ms_;
+        if (peer_window > timeout) {
+            timeout = peer_window;
+            const uint64_t ceiling = (uint64_t)PPP_MUX_RELIABILITY_GAP_TIMEOUT_MAX;
+            if (timeout > ceiling) {
+                timeout = ceiling;
+            }
+        }
+        return timeout;
+    }
+
+    bool vmux_net::reclaim_released_flow_rtx(uint64_t now, uint64_t min_age_ms) noexcept {
+        if (ordering_mode_ != ordering_flow_v2 || released_flow_rtx_ticks_.empty()) {
+            return false;
+        }
+
+        bool reclaimed = false;
+
+        for (vmux::unordered_map<uint32_t, uint64_t>::iterator it = released_flow_rtx_ticks_.begin();
+             it != released_flow_rtx_ticks_.end();) {
+            const uint32_t cid = it->first;
+            const uint64_t released = it->second;
+            if (now < released || (now - released) < min_age_ms) {
+                ++it;
+                continue;
+            }
+
+            const size_t bytes = rtx_.CidBytes(cid);
+            if (bytes > 0) {
+                // The flow was released locally and the peer never acknowledged
+                // these frames. With PTO off (the default on reliable carriers)
+                // the retransmit budget never advances, so without this sweep
+                // they hold the session send window forever and every new large
+                // flow is parked at tx_rtx_window_hold().
+                rtx_.EraseCid(cid);
+                reclaimed = true;
+                ppp::telemetry::Count("mux.rtx.released.reclaim", 1);
+                if (min_age_ms < released_flow_rtx_linger_ms_) {
+                    ppp::telemetry::Count("mux.rtx.released.reclaim.pressure", 1);
+                }
+                ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "mux",
+                    "rtx released-flow reclaim: cid=%u bytes=%u age=%llums",
+                    (unsigned)cid, (unsigned)bytes,
+                    (unsigned long long)(now - released));
+            }
+
+            const bool tx_pending = tx_flows_.find(cid) != tx_flows_.end();
+            if (!tx_pending && rtx_.CidBytes(cid) == 0) {
+                it = released_flow_rtx_ticks_.erase(it);
+            }
+            else {
+                // Frames may still be queued/sent after this sweep; re-arm so
+                // any frames that are sent now and never acknowledged are
+                // reclaimed on a later sweep instead of leaking again.
+                it->second = now;
+                ++it;
+            }
+        }
+        return reclaimed;
+    }
+
+    void vmux_net::fail_exhausted_frames(uint64_t now) noexcept {
+        std::vector<std::uint64_t> exhausted;
+        rtx_.CollectExhausted(now, rtx_max_attempts_, rtx_fail_after_ms(), exhausted);
+        for (const std::uint64_t key : exhausted) {
+            // Snapshot, not Find(): the retransmit state is mutated from the
+            // ACK receive path and the TX send path on other threads, so a raw
+            // entry pointer can be freed between Find() and the reads below
+            // (the production SIGSEGV was exactly that freed-entry read).
+            // The snapshot retains the frame bytes via shared_ptr, so the
+            // compat branch below stays valid even if the entry is erased
+            // concurrently.
+            ppp::app::mux::MuxRtxSnapshot snap;
+            if (!rtx_.Snapshot(key, snap)) {
+                continue; // Already released by an ACK or a flow reset.
+            }
+            const uint32_t cid = ppp::app::mux::MuxRetransmitBuffer::KeyCid(key);
+            const uint32_t attempts = snap.attempts;
+            const uint64_t age = (now >= snap.first_sent_tick) ? (now - snap.first_sent_tick) : 0;
+            ppp::telemetry::Count("mux.rtx.exhausted", 1);
+            ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "mux",
+                "rtx exhausted: cid=%u seq=%u attempts=%u age=%llums; failing that connection only",
+                (unsigned)cid,
+                (unsigned)(key & 0xFFFFFFFFu),
+                (unsigned)attempts,
+                (unsigned long long)age);
+            if (ordering_mode_ == ordering_flow_v2) {
+                fail_flow(cid, "rtx_exhausted");
+                continue;
+            }
+
+            // compat: the retransmit space is session-global, so the key
+            // carries no connection id -- the frame header does.
+            //
+            // Tearing the whole session down over ONE unrecoverable frame is
+            // what turns a single lost acknowledgement into a dead tunnel:
+            // every unrelated transfer in the session dies with it, including
+            // a gigabyte-scale download in flight. Fail only the logical
+            // connection that owns the frame, drop the frame (it can never be
+            // acknowledged, and keeping it would hold the session's send
+            // budget hostage) and keep the session alive.
+            {
+                uint32_t frame_cid = 0;
+                if (snap.length >= (int)sizeof(vmux_hdr) && NULLPTR != snap.buffer) {
+                    const vmux_hdr* fh = (const vmux_hdr*)snap.buffer.get();
+                    frame_cid = ntohl(fh->connection_id);
+                }
+                rtx_.Erase(key);
+                vmux_skt_ptr skt = get_connection(frame_cid);
+                if (NULLPTR != skt) {
+                    // Suppress the outbound FIN: post() would consume a global
+                    // sequence number and, on failure, call close_exec() --
+                    // killing the session for a single-connection failure.
+                    skt->status_.fin_ = true;
+                    skt->close();
+                }
+                ppp::telemetry::Count("mux.rtx.exhausted.connection", 1);
+            }
+        }
+    }
+
+    void vmux_net::remember_closed_flow(uint32_t connection_id, uint32_t last_dsn, uint64_t now) noexcept {
+        if (connection_id == 0) {
+            return;
+        }
+
+        closed_flow_record record;
+        record.last_dsn = last_dsn;
+        record.tick = now;
+
+        const auto it = closed_flows_.find(connection_id);
+        if (it != closed_flows_.end()) {
+            it->second = record;
+            return;
+        }
+
+        // Bounded: evict the oldest entry when the table is full.
+        const size_t cap = (size_t)PPP_MUX_FLOW_MAX_CONTEXTS;
+        if (closed_flows_.size() >= cap) {
+            uint32_t oldest_cid = 0;
+            uint64_t oldest_tick = 0;
+            for (const auto& kv : closed_flows_) {
+                if (oldest_tick == 0 || kv.second.tick < oldest_tick) {
+                    oldest_tick = kv.second.tick;
+                    oldest_cid = kv.first;
+                }
+            }
+            if (oldest_cid != 0) {
+                closed_flows_.erase(oldest_cid);
+            }
+        }
+        closed_flows_.emplace(connection_id, record);
+    }
+
+    void vmux_net::remember_closed_flow_from_context(uint32_t connection_id) noexcept {
+        const auto it = flows_.find(connection_id);
+        if (it == flows_.end()) {
+            // No receive context: either the flow never got one here, or the
+            // FIN path already recorded it and erased the context in the same
+            // step. Nothing to add, and nothing to overwrite.
+            return;
+        }
+
+        const flow_rx_context& fx = it->second;
+        remember_closed_flow(connection_id,
+            fx.flow_rx_next_ > 0 ? fx.flow_rx_next_ - 1 : 0, now_tick());
+    }
+
+    void vmux_net::acknowledge_closed_flow(uint32_t connection_id, uint32_t seq, uint64_t now) noexcept {
+        note_ack_pending(connection_id, seq, now);
+        // Force the acknowledgement out before the tracker is dropped again: a
+        // deferred ACK would be thrown away with the tracker.
+        maybe_send_ack(now, true);
+        // The flow is already gone: whichever acknowledgment went out for this
+        // space is the final one, so the tracker is dropped right after it is
+        // queued instead of staying in the map until the cap refuses new
+        // spaces.
+        if (auto it = ack_trackers_.find(connection_id); it != ack_trackers_.end()) {
+            ack_trackers_.erase(it);
+        }
+    }
+
+    void vmux_net::refuse_flow(uint32_t connection_id) noexcept {
+        if (connection_id == 0) {
+            return; // zero is reserved for "no connection"; there is nothing to refuse
+        }
+        const Byte err = 'N'; // no such flow
+        ppp::telemetry::Count("mux.rx.flow.refused", 1);
+        // Best-effort: the refusal is a notification, not a guarantee. The
+        // control queue has a hard cap, and a refusal that does not fit must
+        // not tear the session down -- post() reports that refusal as
+        // backpressure and keeps the session running, and the peer keeps
+        // retransmitting until its own budget runs out, exactly as it did
+        // before the refusal existed.
+        if (!post(cmd_syn_ok, &err, 1, connection_id)) {
+            // The refusal could not be queued: the peer will keep
+            // retransmitting this flow until its own budget runs out.
+            ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::RuntimeTaskPostFailed);
+        }
     }
 
     uint64_t vmux_net::current_pto() const noexcept {
@@ -4652,6 +5143,12 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                 retransmit_pending(now);
             }
 
+            // Frames that spent the attempt budget AND aged past the fail
+            // deadline: their flow is dead now. The teardown is deferred to
+            // here so it never runs inside the send path.
+            fail_exhausted_frames(now);
+            (void)reclaim_released_flow_rtx(now, released_flow_rtx_linger_ms_);
+
             // Send-window backstop: flows parked on the retransmit window are
             // normally resumed by the ACK that frees bytes; bytes freed by a
             // flow reset (EraseCid) have no ACK, so retry here. Still-full
@@ -4660,9 +5157,23 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                 process_tx_all_packets();
             }
 
-            if (fec_on_ && fec_encoder_.count() > 0 &&
-                (fec_flush_due_ || (now - fec_encoder_.first_add_tick()) >= fec_flush_ms_)) {
-                fec_flush_due_ = false;
+            bool flush_needed = false;
+            {
+                std::lock_guard<std::mutex> scope(fec_encoder_mutex_);
+                bool aged = false;
+                for (vmux::unordered_map<uint32_t, fec_tx_group>::iterator git = fec_tx_groups_.begin(); git != fec_tx_groups_.end(); ++git) {
+                    if (git->second.fec_encoder_.count() > 0 &&
+                        (now - git->second.first_add_tick_) >= fec_flush_ms_) {
+                        aged = true;
+                        break;
+                    }
+                }
+                flush_needed = fec_on_ && (fec_flush_due_ || aged);
+            }
+            if (flush_needed) {
+                // fec_flush_due_ is cleared by fec_flush_group() under the
+                // encoder lock; clearing it here would race with a concurrent
+                // fec_note_sent() that just filled a new group.
                 fec_flush_group();
             }
         }
@@ -4689,41 +5200,169 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         reliability_tick(); // Arms the wait chain; work is a no-op pre-establishment.
     }
 
-    void vmux_net::release_flow_reliability_state(uint32_t connection_id) noexcept {
+    void vmux_net::release_flow_reliability_state(uint32_t connection_id, bool keep_frames) noexcept {
         intent_opening_frames_.erase(connection_id);
         if (ordering_mode_ == ordering_flow_v2) {
-            rtx_.EraseCid(connection_id);
-            ack_trackers_.erase(connection_id);
+            if (!keep_frames) {
+                rtx_.EraseCid(connection_id);
+                released_flow_rtx_ticks_.erase(connection_id);
+            }
+            // The tracker for this cid may still hold acknowledgements that
+            // were QUEUED but never flushed: the delayed-ACK window is short
+            // (10ms) and this runs in the very tick that delivered the frame.
+            // Erasing the tracker now throws those acknowledgements away -- the
+            // peer never learns that the frames were delivered, keeps
+            // retransmitting them until its attempt budget runs out, and then
+            // resets the flow. The lost ACK stream takes the whole transfer
+            // with it, because the peer's remaining frames are never
+            // acknowledged either.
+            //
+            // Flush first, erase second. The recorded DSNs were DELIVERED (flow
+            // v2 acknowledges on delivery, never on arrival), so telling the
+            // peer about them is correct even when the flow is being failed.
+            if (!ack_trackers_.empty()) {
+                if (auto it = ack_trackers_.find(connection_id); it != ack_trackers_.end()) {
+                    // Flush the acknowledged DSNs first: maybe_send_ack() picks
+                    // the space up from ack_pending_cids_ and encodes it.
+                    ack_pending_cids_.emplace(connection_id);
+                }
+                maybe_send_ack(now_tick(), true);
+            }
+            // The flush above encoded whatever was delivered. When the ACK
+            // could NOT be queued (saturated control queue) the space is still
+            // in ack_pending_cids_: dropping its tracker now would throw the
+            // delivered DSNs away for good. Keep it until the retry goes out,
+            // then let maybe_send_ack() drop it. Once the space is no longer
+            // queued the tracker is erased here as before: leaving released
+            // spaces in the map would fill the 4096-space cap and stop all new
+            // flows' acknowledgements (the session-wide stall).
+            if (ack_pending_cids_.find(connection_id) != ack_pending_cids_.end() &&
+                ack_trackers_.find(connection_id) != ack_trackers_.end()) {
+                // The wait list is bounded: a flow whose final ACK keeps
+                // missing a saturated control queue must not grow the map.
+                // Dropping the oldest wait entry only loses a prompt answer;
+                // the closed-flow record answers the peer's retransmission.
+                while (ack_retire_after_report_.size() >= (size_t)PPP_MUX_ACK_RELEASE_WAIT_MAX) {
+                    const uint32_t wait = *ack_retire_after_report_.begin();
+                    ack_retire_after_report_.erase(ack_retire_after_report_.begin());
+                    ack_pending_cids_.erase(wait);
+                    ack_trackers_.erase(wait);
+                }
+                ack_retire_after_report_.emplace(connection_id);
+            }
+            else {
+                ack_retire_after_report_.erase(connection_id);
+                if (auto it = ack_trackers_.find(connection_id); it != ack_trackers_.end()) {
+                    ack_trackers_.erase(it);
+                }
+            }
         }
+        // The FEC receive state is cleaned INDEPENDENTLY of keep_frames.
+        // keep_frames protects the RETRANSMIT buffer: the peer may still
+        // retransmit the frames of a released flow, and their sequence numbers
+        // were already spent. It says nothing about the FEC receive state,
+        // and the old early return (\"!fec_on_ || keep_frames\") skipped both:
+        // a locally released flow left its cached frames and its pending
+        // groups behind for ever.
         if (!fec_on_) {
             return;
         }
 
-        for (vmux::list<uint64_t>::iterator it = fec_frame_cache_order_.begin(); it != fec_frame_cache_order_.end();) {
-            if (ppp::app::mux::MuxRetransmitBuffer::KeyCid(*it) == connection_id) {
-                vmux::unordered_map<uint64_t, fec_cached_frame>::iterator cit = fec_frame_cache_.find(*it);
-                if (cit != fec_frame_cache_.end()) {
-                    fec_frame_cache_bytes_ -= (size_t)cit->second.length;
-                    fec_frame_cache_.erase(cit);
-                }
-                it = fec_frame_cache_order_.erase(it);
-            }
-            else {
-                ++it;
-            }
+        // The send-side group of a released flow follows the same rule as the
+        // retransmit buffer: it is dropped when the flow is dead (the frames
+        // are gone and a parity that covers them could not be recovered by
+        // the peer any more), and it survives while the flow may still send.
+        // A group that survives is sealed -- and its table entry dropped --
+        // by the next maintenance tick, so it cannot leak.
+        //
+        // The encoder lock is taken here, OUTSIDE the receive lock below:
+        // that keeps the release path from adding the reverse
+        // fec_encoder_mutex_ -> fec_rx_mutex_ edge (see the lock order note
+        // below).
+        if (!keep_frames) {
+            fec_release_tx_group(connection_id);
         }
-        for (vmux::list<fec_rx_group>::iterator it = fec_groups_.begin(); it != fec_groups_.end();) {
-            bool references = false;
-            for (const ppp::app::mux::MuxFecFrameId& id : it->view.entries) {
-                if (id.connection_id == connection_id) {
-                    references = true;
-                    break;
+
+        // The FEC receive state is shared between the session strand and the
+        // carrier strands that feed it: fec_note_received() mutates the same
+        // frame cache and group tables that this release path walks. Both take
+        // fec_rx_mutex_, otherwise the two mutate one hash table concurrently
+        // and corrupt it (the production SIGSEGV landed inside the table's own
+        // find()).
+        //
+        // The mutex is recursive, so nesting is safe.
+        //
+        // Lock order: the ONLY edge between the two FEC locks runs from the
+        // receive lock to the encoder lock, and it is created by the recovery
+        // path: it holds fec_rx_mutex_ and sends an acknowledgement
+        // (fec_try_recover_groups() -> note_ack_pending() ->
+        // maybe_send_ack() -> post_internal() -> the transmit drain ->
+        // fec_note_sent(), which takes fec_encoder_mutex_). Nothing takes the
+        // encoder lock and then the receive lock, so there is no deadlock
+        // today; a new encoder -> receive edge would deadlock against it.
+        //
+        // The encoder lock is NOT taken while this one is held: the release
+        // path drops the send-side group of the connection BEFORE it takes
+        // fec_rx_mutex_ (see above), and the acknowledgement it flushes
+        // earlier runs before this lock as well.
+        {
+            std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
+            for (vmux::list<uint64_t>::iterator it = fec_frame_cache_order_.begin(); it != fec_frame_cache_order_.end();) {
+                if (ppp::app::mux::MuxRetransmitBuffer::KeyCid(*it) == connection_id) {
+                    vmux::unordered_map<uint64_t, fec_cached_frame>::iterator cit = fec_frame_cache_.find(*it);
+                    if (cit != fec_frame_cache_.end()) {
+                        fec_frame_cache_bytes_ -= (size_t)cit->second.length;
+                        fec_frame_cache_.erase(cit);
+                    }
+                    it = fec_frame_cache_order_.erase(it);
+                }
+                else {
+                    ++it;
                 }
             }
-            if (references) {
-                it = fec_groups_.erase(it);
-            }
-            else {
+
+            // The pending groups lose ONLY the entries of this connection.
+            // Erasing the whole group dropped the parity that covered the
+            // OTHER connections in it, so closing one flow silently disabled
+            // the single-loss recovery of every other flow in the group.
+            for (vmux::list<fec_rx_group>::iterator it = fec_groups_.begin(); it != fec_groups_.end();) {
+                fec_rx_group& group = *it;
+
+                bool changed = false;
+                for (size_t i = 0; i < group.view.entries.size();) {
+                    if (group.view.entries[i].connection_id == connection_id) {
+                        const std::ptrdiff_t at = (std::ptrdiff_t)i;
+                        group.view.entries.erase(group.view.entries.begin() + at);
+                        group.frames.erase(group.frames.begin() + at);
+                        group.lengths.erase(group.lengths.begin() + at);
+                        changed = true;
+                        continue;
+                    }
+                    ++i;
+                }
+                if (!changed) {
+                    ++it;
+                    continue;
+                }
+
+                if (group.view.entries.empty()) {
+                    fec_release_group_references(group);
+                    it = fec_groups_.erase(it);
+                    continue;
+                }
+
+                // The old parity covered the removed entries: rebuild it over
+                // the frames that are left. When a frame of the group never
+                // arrived the parity cannot be recomputed, and the group is
+                // dropped -- but only that group, never the groups of the
+                // other connections.
+                if (!fec_rebuild_group_parity(group)) {
+                    ppp::telemetry::Count("mux.fec.group.unrecoverable", 1);
+                    fec_release_group_references(group);
+                    it = fec_groups_.erase(it);
+                    continue;
+                }
+
                 ++it;
             }
         }
@@ -4742,50 +5381,224 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             return; // Parity covers reliable data frames only.
         }
 
-        if (fec_encoder_.count() == 0) {
-            fec_encoder_.Reset(now);
+        const uint32_t connection_id = ntohl(h->connection_id);
+        const uint32_t sequence = ntohl(h->seq);
+
+        std::lock_guard<std::mutex> scope(fec_encoder_mutex_);
+
+        // One group per connection: a group covers the frames of a single
+        // flow, so releasing a flow never invalidates the parity of another
+        // flow's group.
+        vmux::unordered_map<uint32_t, fec_tx_group>::iterator git = fec_tx_groups_.find(connection_id);
+        if (git == fec_tx_groups_.end()) {
+            if (fec_tx_groups_.size() >= (size_t)PPP_MUX_FEC_MAX_GROUPS) {
+                // The quota counts the connections that have frames in
+                // flight. A group that holds no frame any more must not keep
+                // a slot of the table: otherwise 64 connections that merely
+                // passed through would switch the FEC off for every
+                // connection that comes after them.
+                for (vmux::unordered_map<uint32_t, fec_tx_group>::iterator it = fec_tx_groups_.begin(); it != fec_tx_groups_.end();) {
+                    if (it->second.fec_encoder_.count() == 0) {
+                        it = fec_tx_groups_.erase(it);
+                        continue;
+                    }
+                    ++it;
+                }
+            }
+            if (fec_tx_groups_.size() >= (size_t)PPP_MUX_FEC_MAX_GROUPS) {
+                ppp::telemetry::Count("mux.fec.group.capped", 1);
+                return; // Bound the number of tracked connections (DoS bound).
+            }
+            git = fec_tx_groups_.emplace(connection_id, fec_tx_group()).first;
         }
-        fec_encoder_.Add(ntohl(h->connection_id), ntohl(h->seq), packet.get(), packet_length);
-        if (fec_encoder_.count() >= fec_group_k_) {
-            // Defer emission to the maintenance tick: fec_note_sent runs inside
-            // the transmit drain, where re-entering the scheduler would corrupt it.
+
+        fec_tx_group& group = git->second;
+        if (group.fec_encoder_.count() == 0) {
+            group.fec_encoder_.Reset(now);
+            group.first_add_tick_ = now;
+        }
+        group.fec_encoder_.Add(connection_id, sequence, packet.get(), packet_length);
+
+        if (group.fec_encoder_.count() >= fec_group_k_) {
+            // The group is full: seal it NOW. The entry count of a group
+            // travels in one byte, so a group that kept growing could not be
+            // encoded at all -- and the encoder stayed stuck with it forever
+            // (every flush failed, every frame grew the group by another
+            // entry, and the memory grew without bound).
+            //
+            // The emission itself is still deferred to the maintenance tick:
+            // fec_note_sent runs inside the transmit drain, where re-entering
+            // the scheduler would corrupt it.
+            fec_seal_tx_group(connection_id, now);
             fec_flush_due_ = true;
         }
     }
 
-    void vmux_net::fec_flush_group() noexcept {
-        if (fec_encoder_.count() == 0) {
-            return;
+    /**
+     * @brief Seals the send-side group of one connection.
+     * @details Builds the parity payload of the group and queues it for the
+     *          maintenance tick. Called with fec_encoder_mutex_ held.
+     */
+    bool vmux_net::fec_seal_tx_group(uint32_t connection_id, uint64_t now) noexcept {
+        vmux::unordered_map<uint32_t, fec_tx_group>::iterator git = fec_tx_groups_.find(connection_id);
+        if (git == fec_tx_groups_.end()) {
+            return false;
         }
 
-        const uint64_t now = now_tick();
-        do {
+        fec_tx_group& group = git->second;
+        if (group.fec_encoder_.count() == 0) {
+            // The group is empty: drop the table entry (the quota of the
+            // tracked groups has to be shared by the connections that have
+            // frames in flight).
+            fec_tx_groups_.erase(git);
+            return false;
+        }
+
+        std::vector<std::uint8_t> payload;
+        bool sealed = false;
+
+        if (group.fec_encoder_.count() >= PPP_MUX_FEC_MIN_GROUP) {
+            const int payload_cap = (int)group.fec_encoder_.MaxPayloadSize();
+            if (payload_cap > 0) {
+                payload.resize((std::size_t)payload_cap);
+                const int payload_len = group.fec_encoder_.Build(payload.data(), payload_cap);
+                if (payload_len > 0) {
+                    payload.resize((std::size_t)payload_len);
+                    sealed = true;
+                }
+                else {
+                    // The group cannot be encoded: reset it anyway. Returning
+                    // without the reset left the encoder stuck with a group
+                    // that could never be flushed, and every later frame grew
+                    // it further.
+                    ppp::telemetry::Count("mux.fec.encode.failed", 1);
+                }
+            }
+        }
+        // A group of a single frame is not sealed: its parity would be a
+        // verbatim copy of that frame, so the bandwidth overhead would be 100%
+        // for a group that protects nothing the retransmission does not
+        // already cover. The group is dropped; its frame stays
+        // retransmit-protected.
+
+        // Reset inside the same critical section: a frame added between the
+        // build and the reset would be wiped without ever having been covered
+        // by parity.
+        group.fec_encoder_.Reset(now);
+        group.first_add_tick_ = now;
+
+        // The group is empty now, so the table entry goes with it. Keeping it
+        // would spend a slot of PPP_MUX_FEC_MAX_GROUPS for the rest of the
+        // session: the quota has to count the connections that have frames in
+        // flight, not the connections that ever had one.
+        fec_tx_groups_.erase(git);
+
+        if (!sealed) {
+            return false;
+        }
+
+        // Bound the queue: the oldest parity is dropped. The frames it
+        // covered stay retransmit-protected. The bound has to hold every
+        // parity of one tick: the groups of all the tracked connections can
+        // be sealed within the same tick, and a parity that is dropped here
+        // costs its whole group its single-loss recovery.
+        while (!fec_pending_payloads_.empty() &&
+            (fec_pending_payloads_.size() >= (std::size_t)PPP_MUX_FEC_MAX_PENDING ||
+                fec_pending_bytes_ + payload.size() > (std::size_t)PPP_MUX_FEC_PENDING_BYTES)) {
+            fec_pending_bytes_ -= fec_pending_payloads_.front().size();
+            fec_pending_payloads_.erase(fec_pending_payloads_.begin());
+            ppp::telemetry::Count("mux.fec.send.dropped", 1);
+        }
+        fec_pending_bytes_ += payload.size();
+        fec_pending_payloads_.push_back(std::move(payload));
+        fec_flush_due_ = true;
+        return true;
+    }
+
+    /**
+     * @brief Drops the send-side FEC group of a released connection.
+     * @details The frames of a released flow are dead: a parity that covers
+     *          them could not be recovered by the peer any more.
+     */
+    void vmux_net::fec_release_tx_group(uint32_t connection_id) noexcept {
+        std::lock_guard<std::mutex> scope(fec_encoder_mutex_);
+        fec_tx_groups_.erase(connection_id);
+    }
+
+    void vmux_net::fec_flush_group() noexcept {
+        // Single lock domain: the entry check, the group snapshot (Build) and
+        // the reset are atomic against concurrent fec_note_sent Add()s.
+        //
+        // post_internal MUST run after the lock is released: it synchronously
+        // drains the tx path (post_internal -> process_tx_all_packets ->
+        // tx_send_on -> underlyin_sent -> fec_note_sent), which re-enters this
+        // same non-recursive mutex and would self-deadlock.
+        std::vector<std::vector<std::uint8_t>> payloads;
+
+        {
+            std::lock_guard<std::mutex> scope(fec_encoder_mutex_);
+
             if (!fec_on_ || !base_.established_) {
-                break;
+                return;
             }
 
-            const int payload_cap = (int)fec_encoder_.MaxPayloadSize();
-            std::shared_ptr<Byte> packet = make_byte_array((int)sizeof(vmux_hdr) + payload_cap);
+            const uint64_t now = now_tick();
+
+            // Seal the groups that aged out. A group that filled up was
+            // already sealed when it reached K frames; its payload waits in
+            // the queue below.
+            //
+            // The connection ids are collected first: the seal drops the
+            // table entry of the group it seals, and an iterator into that
+            // table would not survive it.
+            std::vector<uint32_t> aged;
+            for (vmux::unordered_map<uint32_t, fec_tx_group>::iterator git = fec_tx_groups_.begin(); git != fec_tx_groups_.end(); ++git) {
+                fec_tx_group& group = git->second;
+                if (group.fec_encoder_.count() == 0) {
+                    continue;
+                }
+                if ((now - group.first_add_tick_) < fec_flush_ms_) {
+                    continue;
+                }
+                aged.push_back(git->first);
+            }
+            for (std::vector<uint32_t>::iterator it = aged.begin(); it != aged.end(); ++it) {
+                fec_seal_tx_group(*it, now);
+            }
+
+            payloads.swap(fec_pending_payloads_);
+            fec_pending_bytes_ = 0;
+            fec_flush_due_ = false;
+        }
+
+        for (std::vector<std::uint8_t>& payload : payloads) {
+            if (payload.empty()) {
+                continue;
+            }
+
+            const int packet_length = (int)sizeof(vmux_hdr) + (int)payload.size();
+            std::shared_ptr<Byte> packet = make_byte_array(packet_length);
             if (NULLPTR == packet) {
-                break;
+                ppp::telemetry::Count("mux.fec.send.failed", 1);
+                continue;
             }
 
-            const int payload_len = fec_encoder_.Build(packet.get() + sizeof(vmux_hdr), payload_cap);
-            if (payload_len <= 0) {
-                break;
-            }
-
+            memcpy(packet.get() + sizeof(vmux_hdr), payload.data(), payload.size());
             vmux_hdr* h = (vmux_hdr*)packet.get();
             h->cmd = cmd_fec;
             h->connection_id = htonl(0);
 
             PostInternalAsynchronousCallback null_ac;
-            if (post_internal(packet, (int)sizeof(vmux_hdr) + payload_len, false, null_ac)) {
+            if (post_internal(packet, packet_length, false, null_ac)) {
                 ppp::telemetry::Count("mux.fec.send", 1);
             }
-        } while (false);
-
-        fec_encoder_.Reset(now);
+            else {
+                // The parity never left the session: the frames it covers fall
+                // back to the ACK-driven retransmission. Count it, or a lost
+                // parity is indistinguishable from a working FEC.
+                ppp::telemetry::Count("mux.fec.send.failed", 1);
+            }
+        }
     }
 
     void vmux_net::fec_note_received(const vmux_linklayer_ptr& linklayer, uint32_t connection_id, uint32_t seq, const std::shared_ptr<Byte>& buffer, int length, uint64_t now) noexcept {
@@ -4793,34 +5606,203 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             return;
         }
 
-        // Cache the frame for later single-loss recovery (bounded FIFO).
-        const uint64_t key = ppp::app::mux::MuxRetransmitBuffer::Key(connection_id, seq);
-        if (fec_frame_cache_.find(key) == fec_frame_cache_.end()) {
-            const size_t entry_cap = (size_t)PPP_MUX_FEC_WINDOW_GROUPS * (size_t)std::max(1, fec_group_k_);
-            while (!fec_frame_cache_order_.empty() &&
-                (fec_frame_cache_bytes_ + (size_t)length > (size_t)PPP_MUX_FEC_CACHE_BYTES ||
-                    fec_frame_cache_.size() >= entry_cap)) {
-                const uint64_t victim = fec_frame_cache_order_.front();
-                fec_frame_cache_order_.pop_front();
-                vmux::unordered_map<uint64_t, fec_cached_frame>::iterator vit = fec_frame_cache_.find(victim);
-                if (vit != fec_frame_cache_.end()) {
-                    fec_frame_cache_bytes_ -= (size_t)vit->second.length;
-                    fec_frame_cache_.erase(vit);
-                }
+        std::vector<std::pair<std::shared_ptr<Byte>, int>> recovered_frames;
+
+        {
+            std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
+
+            // Cache the frame for later single-loss recovery (bounded).
+            const uint64_t key = ppp::app::mux::MuxRetransmitBuffer::Key(connection_id, seq);
+            if (fec_frame_cache_.find(key) == fec_frame_cache_.end()) {
+                fec_evict_rx_cache((size_t)length, now);
+
+                fec_cached_frame cached;
+                cached.buffer = buffer;
+                cached.length = length;
+                cached.tick = now;
+                cached.refs = 0;
+                fec_frame_cache_.emplace(key, cached);
+                fec_frame_cache_order_.emplace_back(key);
+                fec_frame_cache_bytes_ += (size_t)length;
             }
 
-            fec_cached_frame cached;
-            cached.buffer = buffer;
-            cached.length = length;
-            fec_frame_cache_.emplace(key, cached);
-            fec_frame_cache_order_.emplace_back(key);
-            fec_frame_cache_bytes_ += (size_t)length;
+            // The recovered frames are collected here and delivered BELOW the
+            // lock: the delivery re-enters this path and can release the flow
+            // (which erases the FEC group list the traversal walks).
+            //
+            // Lock order: this path holds fec_rx_mutex_ and the RECOVERY can
+            // send an ACK: fec_try_recover_groups() -> note_ack_pending() ->
+            // maybe_send_ack() -> post_internal() -> the transmit drain ->
+            // fec_note_sent(), which takes fec_encoder_mutex_. That is the
+            // fec_rx_mutex_ -> fec_encoder_mutex_ edge, and it is the only one
+            // between the two FEC locks -- nothing takes the encoder lock and
+            // then the receive lock, so there is no deadlock today. A new
+            // encoder -> receive edge would deadlock against this one.
+            //
+            // The DELIVERY of the recovered frames is not part of that edge:
+            // it runs below, outside this lock, so it never nests the encoder
+            // lock under the receive lock.
+            recovered_frames = fec_try_recover_groups(connection_id, seq, now);
         }
 
-        fec_try_recover_groups(linklayer, connection_id, seq, now);
+        deliver_recovered_frames(linklayer, recovered_frames, now);
     }
 
-    void vmux_net::fec_try_recover_groups(const vmux_linklayer_ptr& linklayer, uint32_t connection_id, uint32_t seq, uint64_t now) noexcept {
+    /**
+     * @brief Evicts the receive-side cached frames that no pending group needs.
+     * @details The parity of a group arrives AFTER the frames it covers, so
+     *          the frames that are younger than the parity window are exactly
+     *          the ones a pending parity still needs. The plain FIFO order
+     *          dropped them first under sustained throughput: the group was
+     *          built with more than one frame missing and could never be
+     *          recovered.
+     */
+    void vmux_net::fec_evict_rx_cache(size_t incoming_length, uint64_t now) noexcept {
+        std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
+
+        // The entry bound follows the PROTOCOL maximum, not the local K:
+        // the peer may group more frames than this side does, and the frames
+        // of its groups have to survive until their parity arrives. The byte
+        // budget below is the real bound.
+        const size_t entry_cap = (size_t)PPP_MUX_FEC_WINDOW_GROUPS * (size_t)PPP_MUX_FEC_MAX_GROUP;
+        const size_t soft_budget = (size_t)PPP_MUX_FEC_CACHE_BYTES;
+        const size_t hard_budget = (size_t)PPP_MUX_FEC_CACHE_HARD_BYTES;
+
+        // The parity of a group is emitted at most one flush window after the
+        // group's first frame, so a frame younger than this horizon may still
+        // be covered by a parity that is on its way.
+        const uint64_t horizon = (uint64_t)fec_flush_ms_ * 2 + 100;
+
+        for (;;) {
+            const bool over_soft = (fec_frame_cache_bytes_ + incoming_length > soft_budget) ||
+                (fec_frame_cache_.size() >= entry_cap);
+            const bool over_hard = (fec_frame_cache_bytes_ + incoming_length > hard_budget);
+            if (!over_soft && !over_hard) {
+                break;
+            }
+
+            // The oldest frame that no pending parity can need any more:
+            //   - a frame a pending group already holds: the group keeps its
+            //     own copy of it, so the cache copy is redundant;
+            //   - a frame whose parity can no longer arrive: its parity was
+            //     emitted at most one flush window after the group started.
+            // A frame that is neither is the one a pending parity may still
+            // cover, and it must survive until that parity arrives.
+            uint64_t victim = 0;
+            bool found = false;
+            for (vmux::list<uint64_t>::iterator it = fec_frame_cache_order_.begin(); it != fec_frame_cache_order_.end(); ++it) {
+                vmux::unordered_map<uint64_t, fec_cached_frame>::iterator cit = fec_frame_cache_.find(*it);
+                if (cit == fec_frame_cache_.end()) {
+                    continue;
+                }
+                if (!ppp::app::mux::MuxFecFrameEvictable(
+                    cit->second.refs > 0, (uint64_t)(now - cit->second.tick), horizon)) {
+                    continue; // Protected: a pending parity may still cover it.
+                }
+                victim = *it;
+                found = true;
+                break;
+            }
+
+            if (!found) {
+                if (!over_hard) {
+                    // Everything that is left is still needed: the cache may
+                    // exceed the soft budget until the pending parities arrive.
+                    break;
+                }
+
+                // Hard ceiling: drop the oldest frame even when it is still
+                // protected. The frames it covered fall back to the
+                // ACK-driven retransmission.
+                for (vmux::list<uint64_t>::iterator it = fec_frame_cache_order_.begin(); it != fec_frame_cache_order_.end(); ++it) {
+                    if (fec_frame_cache_.find(*it) != fec_frame_cache_.end()) {
+                        victim = *it;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    break;
+                }
+                ppp::telemetry::Count("mux.fec.evict.forced", 1);
+            }
+
+            vmux::unordered_map<uint64_t, fec_cached_frame>::iterator vit = fec_frame_cache_.find(victim);
+            if (vit != fec_frame_cache_.end()) {
+                fec_frame_cache_bytes_ -= (size_t)vit->second.length;
+                fec_frame_cache_.erase(vit);
+            }
+            for (vmux::list<uint64_t>::iterator it = fec_frame_cache_order_.begin(); it != fec_frame_cache_order_.end(); ++it) {
+                if (*it == victim) {
+                    fec_frame_cache_order_.erase(it);
+                    break;
+                }
+            }
+        }
+    }
+
+    /**
+     * @brief Releases the cache reference a pending group holds on one frame.
+     */
+    void vmux_net::fec_release_cache_reference(uint32_t connection_id, uint32_t seq) noexcept {
+        std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
+        vmux::unordered_map<uint64_t, fec_cached_frame>::iterator cit =
+            fec_frame_cache_.find(ppp::app::mux::MuxRetransmitBuffer::Key(connection_id, seq));
+        if (cit != fec_frame_cache_.end() && cit->second.refs > 0) {
+            cit->second.refs--;
+        }
+    }
+
+    /**
+     * @brief Releases the cache references a pending group holds on its frames.
+     */
+    void vmux_net::fec_release_group_references(const fec_rx_group& group) noexcept {
+        std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
+        for (size_t i = 0; i < group.view.entries.size(); ++i) {
+            if (NULLPTR != group.frames[i]) {
+                fec_release_cache_reference(group.view.entries[i].connection_id, group.view.entries[i].sequence);
+            }
+        }
+    }
+
+    /**
+     * @brief Recomputes the parity of a group whose covered entries changed.
+     * @details The parity of a group covers EVERY entry of the group, so a
+     *          group that lost an entry (its flow was released) cannot use
+     *          the old parity any more.
+     * @return true when the parity was rebuilt; false when a frame of the
+     *         group never arrived and the parity cannot be recomputed.
+     */
+    bool vmux_net::fec_rebuild_group_parity(fec_rx_group& group) noexcept {
+        std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
+
+        std::vector<const std::uint8_t*> frames(group.view.entries.size(), nullptr);
+        std::vector<int> lengths(group.view.entries.size(), 0);
+        int missing = 0;
+        for (size_t i = 0; i < group.view.entries.size(); ++i) {
+            if (NULLPTR == group.frames[i]) {
+                missing++;
+                continue;
+            }
+            frames[i] = group.frames[i].get();
+            lengths[i] = group.lengths[i];
+        }
+        if (missing > 0) {
+            return false;
+        }
+
+        std::vector<std::uint8_t> parity;
+        if (!ppp::app::mux::MuxFecBuildParity(group.view.entries, frames, lengths, parity)) {
+            return false;
+        }
+
+        group.view.parity = std::move(parity);
+        group.missing = 0;
+        return true;
+    }
+
+    std::vector<std::pair<std::shared_ptr<Byte>, int>> vmux_net::fec_try_recover_groups(uint32_t connection_id, uint32_t seq, uint64_t now) noexcept {
+        std::vector<std::pair<std::shared_ptr<Byte>, int>> recovered_frames;
         for (vmux::list<fec_rx_group>::iterator git = fec_groups_.begin(); git != fec_groups_.end();) {
             fec_rx_group& group = *git;
 
@@ -4843,6 +5825,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                 if (cit != fec_frame_cache_.end()) {
                     group.frames[slot] = cit->second.buffer;
                     group.lengths[slot] = cit->second.length;
+                    cit->second.refs++; // The group holds this frame now.
                     group.missing--;
                 }
             }
@@ -4878,16 +5861,14 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                         ntohl(rh->connection_id) == want.connection_id &&
                         ntohl(rh->seq) == want.sequence) {
                         ppp::telemetry::Count("mux.fec.recovered", 1);
-                        if (ordering_mode_ != ordering_flow_v2) {
-                            note_ack_pending(want.connection_id, want.sequence, now);
-                        }
-                        const bool delivered = (ordering_mode_ == ordering_flow_v2)
-                            ? packet_input_flow(linklayer, rh, recovered_length, now, recovered, true)
-                            : packet_input_unorder(linklayer, rh, recovered_length, now, recovered, true);
-                        if (!delivered) {
-                            close_exec();
-                            return;
-                        }
+                        // ACK accounting is done by packet_input_flow() once
+                        // the recovered frame is actually accepted; recording
+                        // it here leaked a tracker when the flow was already
+                        // gone and the recovered frame was dropped.
+                        // Collected, not delivered here: the delivery re-enters
+                        // this path and can erase the group that this traversal
+                        // is holding an iterator for.
+                        recovered_frames.emplace_back(recovered, recovered_length);
                     }
                     else {
                         ppp::telemetry::Count("mux.fec.recover_invalid", 1);
@@ -4900,12 +5881,72 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             }
 
             if (erase_group) {
+                fec_release_group_references(group);
                 git = fec_groups_.erase(git);
             }
             else {
                 ++git;
             }
         }
+        return recovered_frames;
+    }
+
+    /**
+     * @brief Delivers the frames recovered from the FEC parity groups.
+     *
+     * The delivery re-enters the receive path (packet_input ->
+     * packet_input_fec -> fec_try_recover_groups) and can release the flow,
+     * which erases the FEC group list. It must therefore run outside any
+     * traversal of that list.
+     */
+    void vmux_net::deliver_recovered_frames(const vmux_linklayer_ptr& linklayer, const std::vector<std::pair<std::shared_ptr<Byte>, int>>& frames, uint64_t now) noexcept {
+        for (const std::pair<std::shared_ptr<Byte>, int>& frame : frames) {
+            if (NULLPTR == frame.first || frame.second < (int)sizeof(vmux_hdr)) {
+                continue;
+            }
+            vmux_hdr* rh = (vmux_hdr*)frame.first.get();
+            const uint32_t cid = ntohl(rh->connection_id);
+            const uint32_t seq = ntohl(rh->seq);
+
+            // A recovered frame that lost the race against the original frame
+            // is stale: the original already carried the payload. Both the
+            // window refusal AND the delivery of the original frame returned
+            // true, so the race has to be decided here -- otherwise the
+            // recover_stale counter stayed at zero and the recovery looked
+            // healthy while it raced against the original all the time.
+            if (fec_frame_is_stale(cid, seq)) {
+                ppp::telemetry::Count("mux.fec.recover_stale", 1);
+                continue;
+            }
+
+            const bool delivered = (ordering_mode_ == ordering_flow_v2)
+                ? packet_input_flow(linklayer, rh, frame.second, now, frame.first)
+                : packet_input_unorder(linklayer, rh, frame.second, now, frame.first);
+            if (!delivered) {
+                // FEC 恢复帧与正常帧竞速交付同一 DSN：窗口拒绝（重复/乱序竞态）
+                // 无害——正常帧已承载同一数据，丢弃恢复帧即可；会话重建
+                // （close_exec）是过度反应。
+                ppp::telemetry::Count("mux.fec.recover_stale", 1);
+            }
+        }
+    }
+
+    /**
+     * @brief True when a recovered frame is already behind the delivery frontier.
+     * @details The delivery frontier is the next sequence the receiver expects.
+     *          A recovered frame behind it was already delivered -- the
+     *          original frame won the race and carried the payload.
+     */
+    bool vmux_net::fec_frame_is_stale(uint32_t connection_id, uint32_t seq) noexcept {
+        if (ordering_mode_ == ordering_flow_v2) {
+            vmux_flow_map::iterator it = flows_.find(connection_id);
+            if (it == flows_.end()) {
+                return true; // The flow is gone: nothing can be delivered any more.
+            }
+            return seq < it->second.flow_rx_next_;
+        }
+
+        return seq < status_.rx_ack_;
     }
 
     void vmux_net::packet_input_fec(const vmux_linklayer_ptr& linklayer, Byte* buffer, int buffer_size, uint64_t now) noexcept {
@@ -4914,44 +5955,66 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             return;
         }
 
-        ppp::app::mux::MuxFecFrameView view;
-        const int max_count = std::max(1, fec_group_k_ * 4);
-        if (!ppp::app::mux::ParseMuxFecFrame((const uint8_t*)buffer, buffer_size, max_count, view)) {
-            ppp::telemetry::Count("mux.fec.malformed", 1);
-            return;
-        }
+        std::vector<std::pair<std::shared_ptr<Byte>, int>> recovered_frames;
 
-        ppp::telemetry::Count("mux.fec.recv", 1);
-        while (fec_groups_.size() >= (size_t)PPP_MUX_FEC_WINDOW_GROUPS) {
-            fec_groups_.pop_front();
-            ppp::telemetry::Count("mux.fec.group.evict", 1);
-        }
+        {
+            std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
 
-        fec_rx_group group;
-        group.frames.resize(view.entries.size());
-        group.lengths.resize(view.entries.size(), 0);
-        group.missing = 0;
-        for (size_t i = 0; i < view.entries.size(); ++i) {
-            const ppp::app::mux::MuxFecFrameId& id = view.entries[i];
-            vmux::unordered_map<uint64_t, fec_cached_frame>::iterator cit =
-                fec_frame_cache_.find(ppp::app::mux::MuxRetransmitBuffer::Key(id.connection_id, id.sequence));
-            if (cit != fec_frame_cache_.end()) {
-                group.frames[i] = cit->second.buffer;
-                group.lengths[i] = cit->second.length;
+            ppp::app::mux::MuxFecFrameView view;
+            // The group size is bounded by the PROTOCOL, not by the local K:
+            // the peer may use a different group size, and a group the peer
+            // built legally must not be refused as a malformed frame. The old
+            // limit (K * 4) dropped every parity of a peer that grouped more
+            // than 4K frames -- which the peer was allowed to do.
+            const int max_count = PPP_MUX_FEC_MAX_GROUP;
+            if (!ppp::app::mux::ParseMuxFecFrame((const uint8_t*)buffer, buffer_size, max_count, view)) {
+                ppp::telemetry::Count("mux.fec.malformed", 1);
+                return;
             }
-            else {
-                group.missing++;
+
+            ppp::telemetry::Count("mux.fec.recv", 1);
+            while (fec_groups_.size() >= (size_t)PPP_MUX_FEC_WINDOW_GROUPS) {
+                fec_release_group_references(fec_groups_.front());
+                fec_groups_.pop_front();
+                ppp::telemetry::Count("mux.fec.group.evict", 1);
+            }
+
+            fec_rx_group group;
+            group.frames.resize(view.entries.size());
+            group.lengths.resize(view.entries.size(), 0);
+            group.missing = 0;
+            for (size_t i = 0; i < view.entries.size(); ++i) {
+                const ppp::app::mux::MuxFecFrameId& id = view.entries[i];
+                vmux::unordered_map<uint64_t, fec_cached_frame>::iterator cit =
+                    fec_frame_cache_.find(ppp::app::mux::MuxRetransmitBuffer::Key(id.connection_id, id.sequence));
+                if (cit != fec_frame_cache_.end()) {
+                    group.frames[i] = cit->second.buffer;
+                    group.lengths[i] = cit->second.length;
+                    cit->second.refs++; // The group holds this frame now.
+                }
+                else {
+                    group.missing++;
+                }
+            }
+            group.view = std::move(view);
+            fec_groups_.emplace_back(std::move(group));
+
+            // Slots were filled from the cache above; evaluate immediately in case
+            // the group is already one frame short (or complete).
+            if (!fec_groups_.empty() && !fec_groups_.back().view.entries.empty()) {
+                const ppp::app::mux::MuxFecFrameId& first = fec_groups_.back().view.entries.front();
+                // Copy the identifiers: the reference points into the group list,
+                // which the recovery may erase.
+                const uint32_t first_cid = first.connection_id;
+                const uint32_t first_seq = first.sequence;
+                recovered_frames = fec_try_recover_groups(first_cid, first_seq, now);
             }
         }
-        group.view = std::move(view);
-        fec_groups_.emplace_back(std::move(group));
 
-        // Slots were filled from the cache above; evaluate immediately in case
-        // the group is already one frame short (or complete).
-        if (!fec_groups_.empty() && !fec_groups_.back().view.entries.empty()) {
-            const ppp::app::mux::MuxFecFrameId& first = fec_groups_.back().view.entries.front();
-            fec_try_recover_groups(linklayer, first.connection_id, first.sequence, now);
-        }
+        // The delivery runs OUTSIDE the receive lock: it re-enters this path,
+        // can release the flow (which erases the FEC group list) and can send
+        // an ACK, which drains the transmit path and takes the encoder lock.
+        deliver_recovered_frames(linklayer, recovered_frames, now);
     }
 
     /**
@@ -5105,6 +6168,12 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                         account_flow_intent(connection_id, intent->second);
                     }
                     skts_.erase(tail);
+                    // The socket is gone on this side, so remember the flow
+                    // before its context disappears: the peer keeps
+                    // retransmitting until it hears that the frames were
+                    // taken, and late frames of a flow this side has dropped
+                    // must be acknowledged again instead of refused.
+                    remember_closed_flow_from_context(connection_id);
                     if (auto it = flows_.find(connection_id); it != flows_.end()) {
                         note_flow_unbuffered(it->second.flow_reorder_.buffered_bytes());
                         flows_.erase(it);
@@ -5115,32 +6184,27 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                     intent_classifiers_.erase(connection_id);
                     flow_intents_.erase(connection_id);
                     intent_accounted_flows_.erase(connection_id);
-                    release_flow_reliability_state(connection_id); // free RTX/FEC state for this cid
+                    // The remaining TX frames of this flow are NOT dropped:
+                    // their sequence numbers were spent when they were queued
+                    // (the per-flow DSN in flow v2), the peer is waiting for
+                    // exactly those numbers, and dropping them leaves a hole it
+                    // can only reset the flow over. They drain through the
+                    // normal path and the TX context disappears once its queue
+                    // is empty. The retransmit state is kept for the same
+                    // reason: a queued frame lost in transit still has to be
+                    // retransmitted; the state is released when the peer ACKs
+                    // it, and reclaimed after the linger if the peer never does.
+                    release_flow_reliability_state(connection_id, /*keep_frames*/ true);
+                    if (ordering_mode_ == ordering_flow_v2 && reliability_on_) {
+                        const bool has_rtx = rtx_.CidBytes(connection_id) > 0;
+                        const bool has_tx = tx_flows_.find(connection_id) != tx_flows_.end();
+                        if (has_rtx || has_tx) {
+                            released_flow_rtx_ticks_[connection_id] = now_tick();
+                        }
+                    }
                     // Locally generated terminal FIN and earlier numbered frames
                     // must leave in order even after the socket is gone.
                     if (drain_terminal_tx) return skt;
-                    auto txit = tx_flows_.find(connection_id);
-                    if (txit != tx_flows_.end()) {
-                        if (tx_data_frames_ >= txit->second.queue.size()) {
-                            tx_data_frames_ -= txit->second.queue.size();
-                        }
-                        else {
-                            tx_data_frames_ = 0;
-                        }
-                        if (txit->second.bytes <= tx_data_bytes_total_) {
-                            tx_data_bytes_total_ -= txit->second.bytes;
-                        }
-                        else {
-                            tx_data_bytes_total_ = 0;
-                        }
-                        if (txit->second.active) {
-                            active_tx_flows_.remove(connection_id);
-                        }
-                        if (txit->second.rtx_parked) {
-                            tx_rtx_parked_flows_.remove(connection_id);
-                        }
-                        tx_flows_.erase(txit);
-                    }
                 }
             }
         }
@@ -5362,8 +6426,9 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             return false;
         }
 
-        // Unified schedulability check (handshake complete + not retiring).
-        if (!linklayer->schedulable()) {
+        // Unified schedulability check (handshake complete + not retiring +
+        // transport still alive).
+        if (!linklayer->usable()) {
             return false;
         }
 
@@ -6042,11 +7107,16 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                     }
 
                     // Runtime grow links share on_link_exit: isolate when others live.
-                    vmux_post_exec(context_, strand_,
+                    if (!vmux_post_exec(context_, strand_,
                         [self, this, added, forwarding_error]() noexcept {
                             on_link_exit(added, "runtime_forwarding_end", forwarding_error);
                             return true;
-                        });
+                        })) {
+                        ppp::telemetry::Count("mux.link.exit.post_failed", 1);
+                        ppp::telemetry::Log(Level::kInfo, "mux",
+                            "carrier exit not delivered link=%u reason=runtime_forwarding_end (executor stopped)",
+                            (unsigned)(added ? added->id_ : 0));
+                    }
                 };
             if (!ppp::coroutines::YieldContext::Spawn(BufferAllocator.get(), *connection_context, connection_strand.get(), process)) {
                 remove_linklayer_locked(linklayer);
@@ -6108,11 +7178,16 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                     }
 
                     // Carrier exit: isolate if other live carriers remain.
-                    vmux_post_exec(context_, strand_,
+                    if (!vmux_post_exec(context_, strand_,
                         [self, this, linklayer, forwarding_error]() noexcept {
                             on_link_exit(linklayer, "forwarding_end", forwarding_error);
                             return true;
-                        });
+                        })) {
+                        ppp::telemetry::Count("mux.link.exit.post_failed", 1);
+                        ppp::telemetry::Log(Level::kInfo, "mux",
+                            "carrier exit not delivered link=%u reason=forwarding_end (executor stopped)",
+                            (unsigned)(linklayer ? linklayer->id_ : 0));
+                    }
                 };
 
             if (!ppp::coroutines::YieldContext::Spawn(BufferAllocator.get(), *connection_context, connection_strand.get(), process)) {
@@ -6141,12 +7216,12 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             // Count links that are not already retiring.
             size_t live = 0;
             for (const vmux_linklayer_ptr& l : rx_links_) {
-                if (NULLPTR != l && l->schedulable()) {
+                if (NULLPTR != l && l->usable()) {
                     live++;
                 }
             }
 
-            if (live <= std::max(get_pool_floor(), get_pool_path_floor()) && (!trial || trial->schedulable())) {
+            if (live <= std::max(get_pool_floor(), get_pool_path_floor()) && (!trial || trial->usable())) {
                 return false;
             }
 
@@ -6159,12 +7234,12 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             vmux_linklayer_ptr idle_victim;
             uint64_t best_score = 0;
             for (const vmux_linklayer_ptr& l : rx_links_) {
-                if (!l || l->pool_primary_ || (trial ? (l != trial || l->drain_.retiring()) : !l->schedulable())) {
+                if (!l || l->pool_primary_ || (trial ? (l != trial || l->drain_.retiring()) : !l->usable())) {
                     continue;
                 }
                 if (get_pool_path_floor() > 0 && !l->path_id_.empty() &&
                     std::none_of(rx_links_.begin(), rx_links_.end(), [&](const auto& peer) {
-                        return peer != l && peer && peer->schedulable() && peer->path_id_ == l->path_id_;
+                        return peer != l && peer && peer->usable() && peer->path_id_ == l->path_id_;
                     })) {
                     continue;
                 }
@@ -6339,7 +7414,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             s.occupied = static_cast<unsigned>(rx_links_.size());
             for (const auto& link : rx_links_) {
                 if (!link) continue;
-                const bool active = link->schedulable();
+                const bool active = link->usable();
                 if (link == pool_trial_link_) {
                     s.trial_attached = true;
                     s.trial_ready = active;
@@ -6570,7 +7645,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             // may itself be queued on this carrier, so after the lease it reads
             // again (and is re-paused by the strand if it is still ahead). Fail
             // open if the sleep cannot be armed.
-            while (linklayer->rx_paused_.load(std::memory_order_acquire) && linklayer->schedulable()) {
+            while (linklayer->rx_paused_.load(std::memory_order_acquire) && linklayer->usable()) {
                 if (base_.disposed_.load(std::memory_order_acquire) || !linklayer_socket->IsLinked()) {
                     break;
                 }
@@ -6829,6 +7904,15 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                 continue;
             }
 
+            // This connection id is live again: drop the record of its previous
+            // incarnation, so the frames of the new flow are not mistaken for
+            // retransmissions of the old one. The old flow's acknowledgement
+            // tracker goes with it: a stale tracker would make the next
+            // acknowledgement for this id report the previous flow's frontier
+            // and release frames the peer never delivered.
+            closed_flows_.erase(connection_id);
+            ack_trackers_.erase(connection_id);
+
             skt = ppp::make_shared_object<vmux_skt>(self, connection_id);
             if (NULLPTR == skt) {
                 ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::VmuxNetConnectSocketAllocFailed);
@@ -6847,7 +7931,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             return true;
         }
         else {
-            skt->clear_event();
+            skt->take_connect_event();
             skt->close();
             ppp::diagnostics::SetLastErrorCode(ppp::diagnostics::ErrorCode::SocketConnectFailed);
             return false;

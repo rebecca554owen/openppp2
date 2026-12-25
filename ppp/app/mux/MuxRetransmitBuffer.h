@@ -77,6 +77,21 @@ struct MuxRtxEntry final {
     std::list<std::uint64_t>::iterator order;     ///< Position in the insertion-ordered list (stable iterator).
 };
 
+/**
+ * Point-in-time copy of one entry, safe to use after the call that produced it
+ * returns: the frame bytes are retained via shared_ptr, so the data a caller
+ * is still reading stays valid even when the entry is erased afterwards.
+ */
+struct MuxRtxSnapshot final {
+    std::uint32_t attempts = 0;                   ///< Retransmissions already performed.
+    std::uint64_t first_sent_tick = 0;            ///< Tick of the first transmission.
+    std::uint64_t last_sent_tick = 0;             ///< Tick of the most recent (re)transmission.
+    std::uint16_t orig_link_id = 0;               ///< Carrier link the frame was FIRST sent on.
+    std::uint16_t last_link_id = 0;               ///< Carrier link the frame was most recently (re)sent on.
+    int length = 0;                               ///< Frame length in bytes.
+    std::shared_ptr<std::uint8_t> buffer;         ///< Full vmux frame (header + payload).
+};
+
 class MuxRetransmitBuffer final {
 public:
     /** Pack (connection_id, sequence) into one ordering key. */
@@ -285,9 +300,11 @@ public:
     void CollectExpired(std::uint64_t now, std::uint64_t base_pto,
         std::uint64_t pto_max, std::size_t max_count,
         std::vector<std::uint64_t>& expired, std::uint16_t link_id = 0,
-        const std::unordered_map<std::uint16_t, std::uint64_t>* link_ptos = nullptr) const {
+        const std::unordered_map<std::uint16_t, std::uint64_t>* link_ptos = nullptr,
+        std::uint32_t exhausted_after = 0,
+        std::uint64_t exhausted_backoff_ms = 0) const {
         CollectExpiredImpl(now, base_pto, pto_max, max_count, expired, link_id,
-            link_ptos, false);
+            link_ptos, false, exhausted_after, exhausted_backoff_ms);
     }
 
     /**
@@ -300,9 +317,11 @@ public:
         std::uint64_t pto_max, std::size_t max_count,
         std::vector<std::uint64_t>& expired, std::uint16_t link_id,
         bool observed_gaps_only,
-        const std::unordered_map<std::uint16_t, std::uint64_t>* link_ptos = nullptr) const {
+        const std::unordered_map<std::uint16_t, std::uint64_t>* link_ptos = nullptr,
+        std::uint32_t exhausted_after = 0,
+        std::uint64_t exhausted_backoff_ms = 0) const {
         CollectExpiredImpl(now, base_pto, pto_max, max_count, expired, link_id,
-            link_ptos, observed_gaps_only);
+            link_ptos, observed_gaps_only, exhausted_after, exhausted_backoff_ms);
     }
 
 private:
@@ -310,7 +329,9 @@ private:
         std::uint64_t pto_max, std::size_t max_count,
         std::vector<std::uint64_t>& expired, std::uint16_t link_id,
         const std::unordered_map<std::uint16_t, std::uint64_t>* link_ptos,
-        bool observed_gaps_only) const {
+        bool observed_gaps_only,
+        std::uint32_t exhausted_after = 0,
+        std::uint64_t exhausted_backoff_ms = 0) const {
         for (const auto key : order_) {
             if (expired.size() >= max_count) {
                 break;
@@ -335,6 +356,15 @@ private:
             }
             effective = BackedOffPto(effective, entry.attempts, pto_max);
             if (entry.attempts != 0) effective = std::max(effective, entry.retry_delay_ms);
+            // A frame that already spent its attempt budget is not dead yet:
+            // it is kept alive until the fail deadline (CollectExhausted's
+            // min_age floor) and re-sent on a relaxed cadence, so the peer
+            // keeps seeing the hole without the retransmissions themselves
+            // crowding out the bulk traffic.
+            if (exhausted_after > 0 && entry.attempts >= exhausted_after &&
+                exhausted_backoff_ms > effective) {
+                effective = exhausted_backoff_ms;
+            }
             if ((now - entry.last_sent_tick) >= effective) {
                 expired.push_back(key);
             }
@@ -347,10 +377,125 @@ public:
         return it == entries_.end() ? nullptr : &it->second;
     }
 
+    /**
+     * Copy the fields a retransmit decision needs (the frame bytes are kept
+     * alive through the shared_ptr).
+     * @return false when the entry is gone (ACKed/released since scheduling).
+     */
+    bool Snapshot(std::uint64_t key, MuxRtxSnapshot& out) const noexcept {
+        auto it = entries_.find(key);
+        if (it == entries_.end()) {
+            return false;
+        }
+        const MuxRtxEntry& entry = it->second;
+        out.attempts = entry.attempts;
+        out.first_sent_tick = entry.first_sent_tick;
+        out.last_sent_tick = entry.last_sent_tick;
+        out.orig_link_id = entry.orig_link_id;
+        out.last_link_id = entry.last_link_id;
+        out.length = entry.length;
+        out.buffer = entry.buffer;
+        return true;
+    }
+
+    /** Drop one entry: the frame can never be acknowledged and keeping it
+     *  would hold the session's send budget hostage.
+     *  @return true when an entry was removed. */
+    bool Erase(std::uint64_t key) noexcept {
+        auto it = entries_.find(key);
+        if (it == entries_.end()) {
+            return false;
+        }
+        bytes_ -= static_cast<std::size_t>(it->second.length);
+        if (auto flow = cid_flight_.find(KeyCid(key)); flow != cid_flight_.end()) {
+            if (flow->second.bytes <= static_cast<std::size_t>(it->second.length)) {
+                cid_flight_.erase(flow);
+            }
+            else {
+                flow->second.bytes -= static_cast<std::size_t>(it->second.length);
+            }
+        }
+        ReleaseLinkBytes(it->second.last_link_id, static_cast<std::size_t>(it->second.length));
+        order_.erase(it->second.order);
+        entries_.erase(it);
+        return true;
+    }
+
+    /** Existence check (retransmission vs first-send accounting). */
+    bool Contains(std::uint64_t key) const noexcept {
+        return entries_.find(key) != entries_.end();
+    }
+
     static std::uint64_t BackedOffPto(std::uint64_t base, std::uint32_t attempts,
         std::uint64_t maximum) noexcept {
         const auto shift = std::min<std::uint32_t>(attempts, 5);
         return base > (maximum >> shift) ? maximum : base << shift;
+    }
+
+    /** The backoff window of one attempt, clamped to @p pto_max. */
+    static constexpr std::uint64_t BackoffWindow(std::uint64_t pto,
+        std::uint32_t attempts, std::uint64_t pto_max) noexcept {
+        const std::uint32_t shift = attempts > 5 ? 5 : attempts;
+        std::uint64_t window = pto;
+        for (std::uint32_t s = 0; s < shift; ++s) {
+            if (window > (UINT64_MAX >> 1)) {
+                window = UINT64_MAX;
+                break;
+            }
+            window <<= 1;
+        }
+        return window > pto_max ? pto_max : window;
+    }
+
+    /**
+     * Total time a sender needs to exhaust its budget: the sum of the backoff
+     * windows of all @p max_attempts attempts. A receiver must not declare a
+     * hole permanent before this window has passed -- the sender keeps
+     * retrying with an exponential backoff, so giving up earlier tears the
+     * direction down while the sender is still legitimately trying.
+     */
+    static constexpr std::uint64_t TotalBackoffWindow(std::uint64_t pto,
+        std::uint32_t max_attempts, std::uint64_t pto_max) noexcept {
+        std::uint64_t total = 0;
+        for (std::uint32_t i = 0; i < max_attempts; ++i) {
+            total += BackoffWindow(pto, i, pto_max);
+        }
+        return total;
+    }
+
+    /**
+     * Collect keys whose retransmit attempt budget is spent AND that have
+     * been unacknowledged for at least @p min_age_ms, oldest first.
+     *
+     * The age floor is what keeps a congested-but-alive carrier from being
+     * declared dead: the attempt budget is derived from the probe timeout,
+     * which on a fast path is a few hundred milliseconds, while the transport
+     * underneath may need tens of seconds of RTO backoff to deliver the
+     * frame. Failing the flow on the attempt count alone kills connections
+     * that the carrier was about to deliver.
+     */
+    void CollectExhausted(std::uint64_t now, std::uint32_t max_attempts,
+        std::uint64_t min_age_ms, std::vector<std::uint64_t>& exhausted) const {
+        if (max_attempts == 0) {
+            return;
+        }
+        for (const std::uint64_t key : order_) {
+            const auto it = entries_.find(key);
+            if (it == entries_.end()) {
+                continue;
+            }
+            const MuxRtxEntry& entry = it->second;
+            if (entry.attempts < max_attempts) {
+                continue;
+            }
+            if (now < entry.first_sent_tick) {
+                continue;
+            }
+            if ((now - entry.first_sent_tick) < min_age_ms) {
+                continue;
+            }
+            exhausted.push_back(key);
+        }
     }
 
     /** Multiple loss signals share one pending retry until it is actually written. */

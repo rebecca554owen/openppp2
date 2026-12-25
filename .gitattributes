@@ -2,3 +2,6 @@
 ppp/app/server/VirtualEthernetDatagramPort.cpp whitespace=cr-at-eol
 *.vcxproj whitespace=cr-at-eol
 *.vcxproj.filters whitespace=cr-at-eol
+ppp/app/mux/vmux_net.cpp -text whitespace=cr-at-eol
+ppp/app/mux/vmux_skt.h -text whitespace=cr-at-eol
+ppp/threading/BufferblockAllocator.cpp -text whitespace=cr-at-eol
