@@ -71,6 +71,21 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("Release contains no package", self.workflow)
         self.assertNotIn("Required release package is missing or empty", self.workflow)
 
+    def test_macos_archive_is_optional_and_noted_when_absent(self):
+        self.assertIn("id: assets", self.workflow)
+        start = self.workflow.index("optional_package_assets=(")
+        end = self.workflow.index("\n          )", start)
+        self.assertEqual(re.findall(r'"([^"]+)"', self.workflow[start:end]),
+                         ["openppp2-darwin-arm64.zip"])
+
+        # The manifest stays a 6-entry allow-list; only the macOS archive is
+        # optional. A missing optional archive is a warning plus a release
+        # notes line, not a publication failure.
+        self.assertIn("Optional release package is absent from this release", self.workflow)
+        self.assertIn("optional_note=${optional_note}", self.workflow)
+        self.assertIn("steps.assets.outputs.optional_note", self.workflow)
+        self.assertIn("optional_asset_omitted=%s", self.workflow)
+
     def test_expected_asset_names_follow_current_build_packaging(self):
         workflows = {
             name: (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")

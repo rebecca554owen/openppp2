@@ -212,6 +212,7 @@ jobs:
           fi
 
       - name: Prepare release assets and checksums
+        id: assets
         shell: bash
         run: |
           set -euo pipefail
@@ -245,6 +246,19 @@ jobs:
             echo "::error::Release package manifest must contain exactly 6 assets"
             exit 1
           fi
+          # The macOS archive is optional. GitHub's macOS runners are
+          # capacity-limited and the maintainer builds that archive locally, so
+          # its absence leaves it out of the release instead of failing the
+          # publication, and the release notes say so.
+          optional_package_assets=(
+            "openppp2-darwin-arm64.zip"
+          )
+          for name in "${optional_package_assets[@]}"; do
+            if ! printf '%s\n' "${known_package_assets[@]}" | grep -Fxq -- "$name"; then
+              echo "::error::Optional release package is not in the manifest: ${name}"
+              exit 1
+            fi
+          done
           mapfile -t actual_package_assets < <(find release-assets -maxdepth 1 -type f \
             \( -name '*.zip' -o -name '*.tar.gz' -o -name '*.apk' \) -printf '%f\n' | sort)
           if (( ${#actual_package_assets[@]} == 0 )); then
@@ -261,12 +275,30 @@ jobs:
               exit 1
             fi
           done
+          omitted_optional_assets=()
+          for name in "${optional_package_assets[@]}"; do
+            if ! printf '%s\n' "${actual_package_assets[@]}" | grep -Fxq -- "$name"; then
+              omitted_optional_assets+=("$name")
+              echo "::warning::Optional release package is absent from this release: ${name}"
+            fi
+          done
+          optional_note=""
+          if (( ${#omitted_optional_assets[@]} > 0 )); then
+            optional_note="macOS arm64 archive not published in this release: ${omitted_optional_assets[*]}; the maintainer builds that archive locally."
+            for name in "${omitted_optional_assets[@]}"; do
+              printf 'optional_asset_omitted=%s\n' "$name" >> build-provenance.txt
+            done
+          fi
+          echo "optional_note=${optional_note}" >> "$GITHUB_OUTPUT"
 
           cp build-provenance.txt release-assets/build-provenance.txt
           cat > release-assets/RELEASE-NOTES.txt <<'NOTES'
           ASan archives are diagnostic builds for debugging and sanitizer analysis. They are not production binaries; use the matching non-ASan platform archive for normal use.
           Transport-auth upgrade note (v2.1.12+): when transport-auth is enabled, upgrade both peers at the same time. v2.1.12 installs the authenticated AEAD record layer; older peers do not, so a mixed-version transport-auth session fails at the first frame.
           NOTES
+          if [[ -n "$optional_note" ]]; then
+            printf '%s\n' "$optional_note" >> release-assets/RELEASE-NOTES.txt
+          fi
           (
             cd release-assets
             sha256sum -- * > SHA256SUMS.txt
@@ -325,6 +357,8 @@ jobs:
             ASan archives are diagnostic builds for debugging and sanitizer analysis. They are not production binaries; use the matching non-ASan platform archive for normal use.
 
             Transport-auth upgrade note (v2.1.12+): when transport-auth is enabled, upgrade both peers at the same time. v2.1.12 installs the authenticated AEAD record layer; older peers do not, so a mixed-version transport-auth session fails at the first frame.
+
+            ${{ steps.assets.outputs.optional_note }}
           files: release-assets/*
           generate_release_notes: true
           fail_on_unmatched_files: true
