@@ -15,7 +15,8 @@ from pathlib import Path
 # 107 -> 109: PMTU hardening adds VirtualEthernetPathMtu.h + VirtualEthernetTcpMss.h.
 # 109 -> 110: MultipathConfiguration.h keeps typed AppConfiguration fields using ppp::string/vector.
 # 110 -> 111: TransmissionFrameLimits.h shares the PPP buffer-based wire limit.
-STDAFX_BASELINE = 111
+# 111 -> 113: v2.1.12 AEAD record layer adds AuthenticatedRecordProtector.h + RecordKeyDerivation.h.
+STDAFX_BASELINE = 113
 
 SOURCE_SUFFIXES = {".h", ".cpp"}
 HEADER_SUFFIXES = {".h"}

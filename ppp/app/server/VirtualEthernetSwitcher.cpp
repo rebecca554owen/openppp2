@@ -1847,6 +1847,19 @@ namespace ppp {
                 const bool policy_enabled = configuration_->server.transport_auth.enabled;
                 const bool peer_supports = transmission->PeerSupportsTransportAuthV1();
                 const bool peer_enables = transmission->PeerEnablesTransportAuthV1();
+                if (plain_carrier && !loopback && policy_enabled != peer_enables) {
+                    // v2.2.0 strict transport-auth: an asymmetric configuration
+                    // (local enabled != peer enabled) is a misconfiguration; refuse
+                    // the session instead of silently falling back to the
+                    // unauthenticated legacy data path.
+                    ppp::telemetry::Count("server.transport_auth.strict_reject", 1);
+                    ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "server",
+                        "transport-auth mismatch: local_enabled=%d peer_enables=%d; rejecting session",
+                        policy_enabled ? 1 : 0, peer_enables ? 1 : 0);
+                    ppp::diagnostics::SetLastErrorCode(
+                        ppp::diagnostics::ErrorCode::SessionAuthFailed);
+                    return false;
+                }
                 const bool required = plain_carrier && !loopback && policy_enabled &&
                     peer_supports && peer_enables;
                 ppp::telemetry::Log(Level::kInfo, "server",
@@ -2027,6 +2040,11 @@ namespace ppp {
                 if (authenticated) {
                     auth_stage = 7;
                     authenticated = send_control(response);
+                }
+                // v2.2.0: the acknowledgement has been fully written in the legacy
+                // encoding; install the AEAD record protectors now (protocol section 9).
+                if (authenticated) {
+                    authenticated = transmission->InstallRecordProtectorsFromHandshake();
                 }
 
                 if (!authenticated && advertisement_received && !reject_sent) {

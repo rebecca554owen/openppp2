@@ -41,7 +41,7 @@ Startup prints `[security] WARN` for the following (warnings only — **startup 
 Notes:
 
 - A misspelled cipher name **silently falls back** to the default instead of failing; if both sides use the same wrong name they still connect, but not with the cipher you think.
-- The default CFB modes provide no integrity protection by themselves. Enable `transport-auth` for connection authentication beyond the keys, and consider a WSS (TLS) carrier across untrusted networks.
+- Without `transport-auth`, the default CFB modes provide no integrity protection by themselves. Enable `transport-auth` for connection authentication beyond the keys; on v2.1.12+ it also switches the payload path to the authenticated AEAD record layer (per-frame nonce + tag). Both peers must run the same version (≥ v2.1.12) and both enable transport-auth; a mixed-version TA session fails at the first frame. Consider a WSS (TLS) carrier across untrusted networks.
 - Generate a random key, for example: `openssl rand -base64 24`. Never reuse keys from documentation or repository samples.
 
 ## 3. `transport-auth` (optional connection authentication)

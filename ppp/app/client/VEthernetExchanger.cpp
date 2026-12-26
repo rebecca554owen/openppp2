@@ -86,6 +86,23 @@ typedef ppp::transmissions::ISslWebsocketTransmission               ISslWebsocke
 namespace ppp {
     namespace app {
         namespace client {
+
+        bool IsLoopbackServerDestination(
+            const std::shared_ptr<ppp::configurations::AppConfiguration>& configuration) noexcept {
+            if (!configuration || configuration->client.server.empty()) {
+                return false;
+            }
+            const ppp::string& url = configuration->client.server;
+            static constexpr const char* loopback_markers[] = {
+                "://127.", "://localhost", "://[::1]", "://[0:0:0:0:0:0:0:1]",
+            };
+            for (const char* marker : loopback_markers) {
+                if (url.find(marker) != ppp::string::npos) {
+                    return true;
+                }
+            }
+            return false;
+        }
             using ppp::telemetry::Level;
             using ppp::app::protocol::SessionResumeAction;
             using ppp::app::protocol::SessionResumeCandidateBinding;
@@ -819,6 +836,11 @@ namespace ppp {
                     !initiator.TakeNoiseResult(result) ||
                     !transmission->InstallNoiseAuthenticatedCarrierBinding(
                         std::move(result))) {
+                    return fail(ppp::diagnostics::ErrorCode::SessionAuthFailed);
+                }
+                // v2.2.0: acknowledgement fully received and verified in the
+                // legacy encoding; install the AEAD record protectors (now section 9).
+                if (!transmission->InstallRecordProtectorsFromHandshake()) {
                     return fail(ppp::diagnostics::ErrorCode::SessionAuthFailed);
                 }
                 return true;
@@ -2608,6 +2630,25 @@ namespace ppp {
                     configuration->client.transport_auth.enabled;
                 const bool peer_supports_auth = transmission->PeerSupportsTransportAuthV1();
                 const bool peer_enables_auth = transmission->PeerEnablesTransportAuthV1();
+                if (noerror && configuration) {
+                    // v2.2.0 strict transport-auth: an asymmetric configuration
+                    // (local enabled != peer enabled) is a misconfiguration; fail the
+                    // child connection instead of silently falling back to the
+                    // unauthenticated legacy data path.  Loopback destinations are
+                    // exempt (the server advertises no transport-auth capability for
+                    // loopback ingress).
+                    const bool loopback_destination = IsLoopbackServerDestination(configuration);
+                    if (!loopback_destination &&
+                        (transport_kind == ppp::transmissions::AuthenticatedCarrierKind::Tcp ||
+                         transport_kind == ppp::transmissions::AuthenticatedCarrierKind::WebSocket) &&
+                        auth_policy_enabled != peer_enables_auth) {
+                        ppp::telemetry::Count("client.transport_auth.strict_reject", 1);
+                        ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "client_exchanger",
+                            "child transport-auth mismatch: local_enabled=%d peer_enables=%d; failing connection",
+                            auth_policy_enabled ? 1 : 0, peer_enables_auth ? 1 : 0);
+                        noerror = false;
+                    }
+                }
                 const bool run_transport_auth = noerror && ShouldRunClientTransportAuth(
                     transport_kind, auth_policy_enabled, peer_supports_auth, peer_enables_auth);
                 ppp::telemetry::Log(Level::kInfo, "transport_auth",
@@ -3071,6 +3112,30 @@ namespace ppp {
                                 transmission->IsAuthenticatedCarrierBindingActive() ? 1u : 0u,
                                 transmission->HasAuthenticatedSessionExporter() ? 1u : 0u);
 
+                            if (established && !multipath_enabled) {
+                                // v2.2.0 strict transport-auth: an asymmetric configuration
+                                // (local enabled != peer enabled) is a misconfiguration; fail
+                                // the session instead of silently falling back to the
+                                // unauthenticated legacy data path.  Loopback destinations
+                                // are exempt (the server advertises no transport-auth
+                                // capability for loopback ingress).
+                                const auto transport_kind = transmission->GetTransportCarrierKind();
+                                const bool loopback_destination = IsLoopbackServerDestination(configuration);
+                                if (!loopback_destination &&
+                                    (transport_kind == ppp::transmissions::AuthenticatedCarrierKind::Tcp ||
+                                     transport_kind == ppp::transmissions::AuthenticatedCarrierKind::WebSocket) &&
+                                    configuration->client.transport_auth.enabled !=
+                                        transmission->PeerEnablesTransportAuthV1()) {
+                                    ppp::telemetry::Count("client.transport_auth.strict_reject", 1);
+                                    ppp::telemetry::Log(ppp::telemetry::Level::kInfo, "client_exchanger",
+                                        "transport-auth mismatch: local_enabled=%d peer_enables=%d; failing session",
+                                        configuration->client.transport_auth.enabled ? 1 : 0,
+                                        transmission->PeerEnablesTransportAuthV1() ? 1 : 0);
+                                    ppp::diagnostics::SetLastErrorCode(
+                                        ppp::diagnostics::ErrorCode::SessionAuthFailed);
+                                    established = false;
+                                }
+                            }
                             if (established && multipath_enabled) {
                                 // RunMultipath has already authenticated and committed this carrier.
                                 // Its inner handshake advertises the underlying TCP/WS capabilities,

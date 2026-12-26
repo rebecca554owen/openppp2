@@ -178,3 +178,5 @@
 **类型：**bool · **省略时：**`false`
 
 分别在服务端 / 客户端启用。
+
+v2.1.12+ 起，transport-auth 握手完成后数据面还会切换到带逐帧认证的 AEAD 记录层（见 [包格式](../PACKET_FORMATS_CN.md)）。两端必须同版本（≥ v2.1.12）且都启用 transport-auth；版本不一致的 TA 会话首帧即断。关闭 transport-auth 时仍走旧的 CFB 数据路径。

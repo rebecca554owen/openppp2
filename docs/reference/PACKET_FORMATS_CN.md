@@ -2,7 +2,7 @@
 
 > Status: 内部 — 与实现耦合
 > Type: 基于源码的线上格式实现说明
-> Last verified: 8c8a888
+> Last verified: 2026-12-16
 > Parent index: [参考索引](README_CN.md)
 > Peer documents: [English](PACKET_FORMATS.md) · [链路层协议](LINKLAYER_PROTOCOL_CN.md) · [传输握手与会话 ID](TRANSMISSION_PACK_SESSIONID_CN.md)
 
@@ -24,6 +24,18 @@
 
 base94 头中随机生成的 key 和 filler 值位于可打印 ASCII 范围 `0x20`–`0x7e`。二进制
 packet 路径还可能应用受配置控制的变换。两者均不构成安全性或互操作性保证。
+
+## AEAD 记录层（v2.1.12+，启用 transport-auth 时）
+
+在 TCP / 普通 WebSocket 承载上完成 transport-auth 握手后，会话的数据面切换到
+AEAD 记录层；不再使用上面的 base94 / 3 字节长度头分帧。
+
+- 记录布局：`ciphertext_len`（4 字节大端）|| `sequence`（8 字节大端）|| 密文 || 16 字节 tag。
+- Nonce：4 字节 HKDF 派生前缀 || 8 字节大端序列号。
+- AAD（20 字节）：`OPP2` || major(2) || minor(2) || 承载类型（0 TCP / 1 WebSocket）|| 方向（0 client-to-server / 1 server-to-client）|| 密文长度（4 字节大端）|| 序列号（8 字节大端）。
+- 密钥：对 Noise exporter 输出做 HKDF-SHA256，按方向与 key/nonce 用途各用一个 label；exporter 绑定握手 transcript、ivv、承载类型与协商的 transport-auth key id。
+- 算法取 `key.transport`；非 AEAD 或 key 长度不对会回退 `aes-256-gcm`。
+- 序列号原子分配；重放、乱序、长度篡改和 tag 不匹配都会被拒绝，且不推进接收计数。
 
 ## Static-echo UDP 编解码器
 

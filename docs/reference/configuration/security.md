@@ -178,3 +178,5 @@ Required for `active` / `verify-only`. Must contain exactly 64 lowercase hex cha
 **Type:** bool · **If omitted:** `false`
 
 Enable on the server / client.
+
+On v2.1.12+, a completed transport-auth handshake also switches the payload path to the authenticated AEAD record layer (see [Packet formats](../PACKET_FORMATS.md)). Both peers must run the same version (≥ v2.1.12) and enable transport-auth; a mixed-version transport-auth session fails at the first frame. When transport-auth is disabled, the legacy CFB data path is used.

@@ -9,6 +9,9 @@
 > **Audience:** Maintainers of transmission setup, L3 session roaming, configuration, and interoperability tests.
 > **Implementation status:** The carrier-binding abstraction, handshake capability/policy bits, strict INFO negotiation, OpenSSL EVP Noise/PSK core, keyring/configuration, client/server plain-carrier wiring, and exact roaming eligibility checks are implemented. Client and server policy defaults remain disabled.
 
+> **Implementation update (v2.1.12+):** after the transport-auth acknowledgement on plain TCP / plain WebSocket, the session installs the authenticated AEAD record layer and switches the payload path to the record framing described in [Packet formats](../../reference/PACKET_FORMATS.md); the negotiation and roaming invariants below are unchanged. Transport-auth-enabled peers must run the same version (≥ v2.1.12). WSS keeps its TLS-exporter path and does not install the Noise record protectors.
+
+
 ## Scope and current baseline
 
 WSS continues to use its authenticated TLS session exporter. When both peers advertise support and both endpoint policies are enabled, plain TCP and plain WebSocket run `noise-psk-v1` after the existing `ITransmission` handshake and expose a carrier-local authenticated binding to the existing fresh/resume roaming proof layer. With either policy disabled or a legacy peer, the ordinary fresh-session path remains unchanged.

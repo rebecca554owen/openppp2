@@ -2,7 +2,7 @@
 
 > Status: Internal — implementation-coupled
 > Type: Source-derived wire-format implementation note
-> Last verified: 8c8a888
+> Last verified: 2026-12-16
 > Parent index: [Reference index](README.md)
 > Peer documents: [中文](PACKET_FORMATS_CN.md) · [Link-layer protocol](LINKLAYER_PROTOCOL.md) · [Transmission handshake and session ID](TRANSMISSION_PACK_SESSIONID.md)
 
@@ -27,6 +27,19 @@ The base94 header's randomized key and filler values are generated in the
 printable ASCII range `0x20`–`0x7e`. The binary packet path may also apply
 configuration-controlled transforms. Neither observation establishes a
 security or interoperability guarantee.
+
+## Authenticated record layer (v2.1.12+, transport-auth enabled)
+
+When transport-auth completes its handshake on a TCP or plain WebSocket carrier, the
+session switches the payload path to the AEAD record layer; the base94 / 3-byte
+length framing above is not used for those records.
+
+- Record layout: `ciphertext_len` (4-byte big-endian) || `sequence` (8-byte big-endian) || ciphertext || 16-byte tag.
+- Nonce: 4-byte HKDF-derived prefix || 8-byte big-endian sequence.
+- AAD (20 bytes): `OPP2` || major (2) || minor (2) || carrier kind (0 TCP, 1 WebSocket) || direction (0 client-to-server, 1 server-to-client) || ciphertext length (4-byte big-endian) || sequence (8-byte big-endian).
+- Keys: HKDF-SHA256 over the Noise exporter output with one label per direction and key/nonce purpose. The exporter binds the handshake transcript, ivv, carrier kind and negotiated transport-auth key id.
+- The cipher is selected from `key.transport`; a non-AEAD or wrong-key-length name falls back to `aes-256-gcm`.
+- Sequence numbers are allocated atomically; replay, reordering, length tampering and tag mismatch are rejected and do not advance the receive counter.
 
 ## Static-echo UDP codec
 
