@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestDetectVersionFromWrapperScript(t *testing.T) {
@@ -126,5 +127,43 @@ func TestActivateSwitchesActiveBinary(t *testing.T) {
 	}
 	if _, err := mgr.Activate("missing"); err == nil {
 		t.Fatal("Activate missing id should fail")
+	}
+}
+
+func TestRestoreDropsStaleVersionAfterBinaryReplaced(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ppp")
+	oldScript := "#!/bin/sh\necho 'Version:      v2.1.11-aaaaaaaa'\n"
+	if err := os.WriteFile(path, []byte(oldScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(dir)
+	old, err := mgr.Register(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate the upgrade: same path, new payload.
+	newScript := "#!/bin/sh\necho 'Version:      v2.1.12-ccc0a148'\n"
+	if err := os.WriteFile(path, []byte(newScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr2 := NewManager(dir)
+	if n := mgr2.Restore([]BinaryInfo{*old}); n != 1 {
+		t.Fatalf("Restore() = %d, want 1", n)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		items, err := mgr2.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) == 1 && items[0].Version == "v2.1.12-ccc0a148" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("restored binary kept stale version: %+v", items)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

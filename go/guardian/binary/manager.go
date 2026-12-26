@@ -242,11 +242,19 @@ func (m *Manager) Restore(items []BinaryInfo) int {
 		if targetPath != cleanPath {
 			targetField = targetPath
 		}
+		// A record whose saved hash no longer matches the file on disk points at
+		// a replaced binary: its saved version belongs to the old payload, so
+		// drop it and let background detection read the new one. Without this the
+		// panel keeps showing the previous release after an upgrade.
+		version := item.Version
+		if item.SHA256 != "" && item.SHA256 != sha {
+			version = ""
+		}
 		info := BinaryInfo{
 			ID:      id,
 			Path:    cleanPath,
 			Target:  targetField,
-			Version: item.Version,
+			Version: version,
 			SHA256:  sha,
 			Size:    targetStat.Size(),
 			Arch:    arch,
