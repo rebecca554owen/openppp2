@@ -20,8 +20,8 @@ concurrency:
 env:
   GO_VERSION: "1.27.5"
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  # Tag builds report the tag; branch / workflow_dispatch builds report dev-<sha8>.
-  GUARDIAN_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('dev-{0}', substring(github.sha, 0, 8)) }}
+  # Tag builds report the tag; branch / workflow_dispatch builds report dev-<sha8> (resolved in the build step).
+  GUARDIAN_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
 
 jobs:
   build:
@@ -59,7 +59,9 @@ jobs:
         run: |
           EXT=""
           if [ "$GOOS" = "windows" ]; then EXT=".exe"; fi
-          go build -ldflags="-s -w -X ppp/guardian/api.Version=${GUARDIAN_VERSION}" -o "guardian${EXT}" .
+          VERSION="${GUARDIAN_VERSION}"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then VERSION="dev-${VERSION:0:8}"; fi
+          go build -ldflags="-s -w -X ppp/guardian/api.Version=${VERSION}" -o "guardian${EXT}" .
 
       - name: Build guardian TUI
         working-directory: go/guardian/cmd/tui
