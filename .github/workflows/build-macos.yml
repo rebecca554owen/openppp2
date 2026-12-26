@@ -24,7 +24,9 @@ env:
 jobs:
   build:
     name: macOS ${{ matrix.arch }}
-    runs-on: macos-26
+    # Self-hosted runner via the repository variable MACOS_RUNNER = ["self-hosted","macOS","arm64"];
+    # unset/empty falls back to the GitHub-hosted macos-26.
+    runs-on: ${{ vars.MACOS_RUNNER && fromJSON(vars.MACOS_RUNNER) || 'macos-26' }}
     strategy:
       fail-fast: false
       matrix:
