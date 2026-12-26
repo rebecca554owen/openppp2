@@ -1408,9 +1408,13 @@ namespace ppp {
                 // The assignment is stored in information_extensions_ (already saved above)
                 // and logged here for telemetry.  TAP application of the assigned IPv4
                 // address is intentionally deferred to a future phase.
+                //
+                // Only an envelope that carries an IPv4 assignment is counted: a later
+                // partial envelope keeps the lease in information_extensions_, so reading
+                // it from there would count and log the same assignment again.
                 const auto& stored_extensions = *information_extensions_;
-                if (stored_extensions.ClientIPv4Assign.enabled) {
-                    const auto& ipv4 = stored_extensions.ClientIPv4Assign;
+                if (HasIPv4ProvisioningUpdate(extensions) && extensions.ClientIPv4Assign.enabled) {
+                    const auto& ipv4 = extensions.ClientIPv4Assign;
                     if (ipv4.accepted) {
                         ppp::telemetry::Count("client.ipv4.assigned", 1);
                         ppp::telemetry::Log(Level::kInfo, "client", "ipv4 assigned: %s/%s gw=%s (mode=%s conflict=%d)",

@@ -1445,10 +1445,10 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             }
             {
                 std::lock_guard<std::recursive_mutex> rx_scope(fec_rx_mutex_);
-                fec_groups_.clear();
-                fec_frame_cache_.clear();
-                fec_frame_cache_order_.clear();
-                fec_frame_cache_bytes_ = 0;
+            fec_groups_.clear();
+            fec_frame_cache_.clear();
+            fec_frame_cache_order_.clear();
+            fec_frame_cache_bytes_ = 0;
             }
             break;
         }
@@ -2371,10 +2371,10 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                     tx_flows_.erase(it);
                 }
                 else {
-                    fx.active = false;
-                    fx.deficit = 0;
-                    fx.quantum_due = true;
-                    fx.visit_count = 0;
+                fx.active = false;
+                fx.deficit = 0;
+                fx.quantum_due = true;
+                fx.visit_count = 0;
                 }
             }
             else if (fx.queue.front().length <= 0 ||
@@ -4472,11 +4472,11 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         const uint32_t cid = peek_connection_id(packet.buffer, packet.length);
         auto admit_now = [&]() noexcept {
             return ppp::app::mux::AdmitTxFrame(
-                rtx_.bytes(),
-                per_flow ? rtx_.CidBytes(cid) : 0,
-                charge,
-                rtx_cap_bytes_,
-                per_flow ? rtx_flow_window_bytes_ : 0);
+            rtx_.bytes(),
+            per_flow ? rtx_.CidBytes(cid) : 0,
+            charge,
+            rtx_cap_bytes_,
+            per_flow ? rtx_flow_window_bytes_ : 0);
         };
         ppp::app::mux::MuxTxAdmit admit = admit_now();
         if (admit != ppp::app::mux::MuxTxAdmit::Send && !released_flow_rtx_ticks_.empty()) {
@@ -5204,9 +5204,9 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         intent_opening_frames_.erase(connection_id);
         if (ordering_mode_ == ordering_flow_v2) {
             if (!keep_frames) {
-                rtx_.EraseCid(connection_id);
+            rtx_.EraseCid(connection_id);
                 released_flow_rtx_ticks_.erase(connection_id);
-            }
+        }
             // The tracker for this cid may still hold acknowledgements that
             // were QUEUED but never flushed: the delayed-ACK window is short
             // (10ms) and this runs in the very tick that delivered the frame.
@@ -5307,25 +5307,25 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         // earlier runs before this lock as well.
         {
             std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
-            for (vmux::list<uint64_t>::iterator it = fec_frame_cache_order_.begin(); it != fec_frame_cache_order_.end();) {
-                if (ppp::app::mux::MuxRetransmitBuffer::KeyCid(*it) == connection_id) {
-                    vmux::unordered_map<uint64_t, fec_cached_frame>::iterator cit = fec_frame_cache_.find(*it);
-                    if (cit != fec_frame_cache_.end()) {
-                        fec_frame_cache_bytes_ -= (size_t)cit->second.length;
-                        fec_frame_cache_.erase(cit);
-                    }
-                    it = fec_frame_cache_order_.erase(it);
+        for (vmux::list<uint64_t>::iterator it = fec_frame_cache_order_.begin(); it != fec_frame_cache_order_.end();) {
+            if (ppp::app::mux::MuxRetransmitBuffer::KeyCid(*it) == connection_id) {
+                vmux::unordered_map<uint64_t, fec_cached_frame>::iterator cit = fec_frame_cache_.find(*it);
+                if (cit != fec_frame_cache_.end()) {
+                    fec_frame_cache_bytes_ -= (size_t)cit->second.length;
+                    fec_frame_cache_.erase(cit);
                 }
-                else {
-                    ++it;
-                }
+                it = fec_frame_cache_order_.erase(it);
             }
+            else {
+                ++it;
+            }
+        }
 
             // The pending groups lose ONLY the entries of this connection.
             // Erasing the whole group dropped the parity that covered the
             // OTHER connections in it, so closing one flow silently disabled
             // the single-loss recovery of every other flow in the group.
-            for (vmux::list<fec_rx_group>::iterator it = fec_groups_.begin(); it != fec_groups_.end();) {
+        for (vmux::list<fec_rx_group>::iterator it = fec_groups_.begin(); it != fec_groups_.end();) {
                 fec_rx_group& group = *it;
 
                 bool changed = false;
@@ -5337,9 +5337,9 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                         group.lengths.erase(group.lengths.begin() + at);
                         changed = true;
                         continue;
-                    }
-                    ++i;
                 }
+                    ++i;
+            }
                 if (!changed) {
                     ++it;
                     continue;
@@ -5347,9 +5347,9 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
 
                 if (group.view.entries.empty()) {
                     fec_release_group_references(group);
-                    it = fec_groups_.erase(it);
+                it = fec_groups_.erase(it);
                     continue;
-                }
+            }
 
                 // The old parity covered the removed entries: rebuild it over
                 // the frames that are left. When a frame of the group never
@@ -5401,7 +5401,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                     if (it->second.fec_encoder_.count() == 0) {
                         it = fec_tx_groups_.erase(it);
                         continue;
-                    }
+        }
                     ++it;
                 }
             }
@@ -5539,10 +5539,10 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             std::lock_guard<std::mutex> scope(fec_encoder_mutex_);
 
             if (!fec_on_ || !base_.established_) {
-                return;
-            }
+            return;
+        }
 
-            const uint64_t now = now_tick();
+        const uint64_t now = now_tick();
 
             // Seal the groups that aged out. A group that filled up was
             // already sealed when it reached K frames; its payload waits in
@@ -5569,7 +5569,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             payloads.swap(fec_pending_payloads_);
             fec_pending_bytes_ = 0;
             fec_flush_due_ = false;
-        }
+            }
 
         for (std::vector<std::uint8_t>& payload : payloads) {
             if (payload.empty()) {
@@ -5612,8 +5612,8 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
             std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
 
             // Cache the frame for later single-loss recovery (bounded).
-            const uint64_t key = ppp::app::mux::MuxRetransmitBuffer::Key(connection_id, seq);
-            if (fec_frame_cache_.find(key) == fec_frame_cache_.end()) {
+        const uint64_t key = ppp::app::mux::MuxRetransmitBuffer::Key(connection_id, seq);
+        if (fec_frame_cache_.find(key) == fec_frame_cache_.end()) {
                 fec_evict_rx_cache((size_t)length, now);
 
                 fec_cached_frame cached;
@@ -5727,11 +5727,11 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                 ppp::telemetry::Count("mux.fec.evict.forced", 1);
             }
 
-            vmux::unordered_map<uint64_t, fec_cached_frame>::iterator vit = fec_frame_cache_.find(victim);
-            if (vit != fec_frame_cache_.end()) {
-                fec_frame_cache_bytes_ -= (size_t)vit->second.length;
-                fec_frame_cache_.erase(vit);
-            }
+                vmux::unordered_map<uint64_t, fec_cached_frame>::iterator vit = fec_frame_cache_.find(victim);
+                if (vit != fec_frame_cache_.end()) {
+                    fec_frame_cache_bytes_ -= (size_t)vit->second.length;
+                    fec_frame_cache_.erase(vit);
+                }
             for (vmux::list<uint64_t>::iterator it = fec_frame_cache_order_.begin(); it != fec_frame_cache_order_.end(); ++it) {
                 if (*it == victim) {
                     fec_frame_cache_order_.erase(it);
@@ -5739,7 +5739,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
                 }
             }
         }
-    }
+            }
 
     /**
      * @brief Releases the cache reference a pending group holds on one frame.
@@ -5751,7 +5751,7 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         if (cit != fec_frame_cache_.end() && cit->second.refs > 0) {
             cit->second.refs--;
         }
-    }
+        }
 
     /**
      * @brief Releases the cache references a pending group holds on its frames.
@@ -5960,55 +5960,55 @@ void trace_flow_open(const boost::asio::ip::tcp::socket& socket, std::uint32_t c
         {
             std::lock_guard<std::recursive_mutex> scope(fec_rx_mutex_);
 
-            ppp::app::mux::MuxFecFrameView view;
+        ppp::app::mux::MuxFecFrameView view;
             // The group size is bounded by the PROTOCOL, not by the local K:
             // the peer may use a different group size, and a group the peer
             // built legally must not be refused as a malformed frame. The old
             // limit (K * 4) dropped every parity of a peer that grouped more
             // than 4K frames -- which the peer was allowed to do.
             const int max_count = PPP_MUX_FEC_MAX_GROUP;
-            if (!ppp::app::mux::ParseMuxFecFrame((const uint8_t*)buffer, buffer_size, max_count, view)) {
-                ppp::telemetry::Count("mux.fec.malformed", 1);
-                return;
-            }
+        if (!ppp::app::mux::ParseMuxFecFrame((const uint8_t*)buffer, buffer_size, max_count, view)) {
+            ppp::telemetry::Count("mux.fec.malformed", 1);
+            return;
+        }
 
-            ppp::telemetry::Count("mux.fec.recv", 1);
-            while (fec_groups_.size() >= (size_t)PPP_MUX_FEC_WINDOW_GROUPS) {
+        ppp::telemetry::Count("mux.fec.recv", 1);
+        while (fec_groups_.size() >= (size_t)PPP_MUX_FEC_WINDOW_GROUPS) {
                 fec_release_group_references(fec_groups_.front());
-                fec_groups_.pop_front();
-                ppp::telemetry::Count("mux.fec.group.evict", 1);
-            }
+            fec_groups_.pop_front();
+            ppp::telemetry::Count("mux.fec.group.evict", 1);
+        }
 
-            fec_rx_group group;
-            group.frames.resize(view.entries.size());
-            group.lengths.resize(view.entries.size(), 0);
-            group.missing = 0;
-            for (size_t i = 0; i < view.entries.size(); ++i) {
-                const ppp::app::mux::MuxFecFrameId& id = view.entries[i];
-                vmux::unordered_map<uint64_t, fec_cached_frame>::iterator cit =
-                    fec_frame_cache_.find(ppp::app::mux::MuxRetransmitBuffer::Key(id.connection_id, id.sequence));
-                if (cit != fec_frame_cache_.end()) {
-                    group.frames[i] = cit->second.buffer;
-                    group.lengths[i] = cit->second.length;
+        fec_rx_group group;
+        group.frames.resize(view.entries.size());
+        group.lengths.resize(view.entries.size(), 0);
+        group.missing = 0;
+        for (size_t i = 0; i < view.entries.size(); ++i) {
+            const ppp::app::mux::MuxFecFrameId& id = view.entries[i];
+            vmux::unordered_map<uint64_t, fec_cached_frame>::iterator cit =
+                fec_frame_cache_.find(ppp::app::mux::MuxRetransmitBuffer::Key(id.connection_id, id.sequence));
+            if (cit != fec_frame_cache_.end()) {
+                group.frames[i] = cit->second.buffer;
+                group.lengths[i] = cit->second.length;
                     cit->second.refs++; // The group holds this frame now.
-                }
-                else {
-                    group.missing++;
-                }
             }
-            group.view = std::move(view);
-            fec_groups_.emplace_back(std::move(group));
+            else {
+                group.missing++;
+            }
+        }
+        group.view = std::move(view);
+        fec_groups_.emplace_back(std::move(group));
 
-            // Slots were filled from the cache above; evaluate immediately in case
-            // the group is already one frame short (or complete).
-            if (!fec_groups_.empty() && !fec_groups_.back().view.entries.empty()) {
-                const ppp::app::mux::MuxFecFrameId& first = fec_groups_.back().view.entries.front();
+        // Slots were filled from the cache above; evaluate immediately in case
+        // the group is already one frame short (or complete).
+        if (!fec_groups_.empty() && !fec_groups_.back().view.entries.empty()) {
+            const ppp::app::mux::MuxFecFrameId& first = fec_groups_.back().view.entries.front();
                 // Copy the identifiers: the reference points into the group list,
                 // which the recovery may erase.
                 const uint32_t first_cid = first.connection_id;
                 const uint32_t first_seq = first.sequence;
                 recovered_frames = fec_try_recover_groups(first_cid, first_seq, now);
-            }
+        }
         }
 
         // The delivery runs OUTSIDE the receive lock: it re-enters this path,
