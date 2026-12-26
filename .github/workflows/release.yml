@@ -86,6 +86,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_SHA: ${{ steps.release.outputs.tag_sha }}
+          RELEASE_TAG: ${{ inputs.tag }}
         shell: bash
         run: |
           set -euo pipefail
@@ -110,10 +111,16 @@ jobs:
 
           android_built=0
           for workflow in "${candidate_workflows[@]}"; do
-            echo "Checking latest $workflow run for ${RELEASE_SHA}..."
+            echo "Checking latest $workflow run for tag ${RELEASE_TAG} at ${RELEASE_SHA}..."
+            # Only a run triggered by the release tag contributes release
+            # assets. When main and the tag share a commit, the main push
+            # also starts these workflows, but with the full CI package set
+            # instead of the release package set, so picking it by commit
+            # alone publishes the wrong artifacts.
             run_id=$(gh run list \
               --workflow="$workflow" \
               --commit="$RELEASE_SHA" \
+              --branch="${RELEASE_TAG}" \
               --limit=1 \
               --json databaseId \
               --jq '.[0].databaseId // empty')
