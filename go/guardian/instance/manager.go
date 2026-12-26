@@ -2,6 +2,7 @@ package instance
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,9 +11,16 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+)
+
+const (
+	maxLogFileBytes = 10 << 20
+	logFileBackups  = 2
+	maxMetricPoints = 900
 )
 
 type StatusResponse struct {
@@ -42,6 +50,18 @@ type LogEntry struct {
 	At     time.Time `json:"at"`
 	Stream string    `json:"stream"`
 	Text   string    `json:"text"`
+}
+
+type MetricPoint struct {
+	At       time.Time `json:"at"`
+	Phase    string    `json:"phase,omitempty"`
+	Links    int       `json:"links"`
+	Ordering string    `json:"ordering,omitempty"`
+	Fallback string    `json:"fallback,omitempty"`
+	RxBytes  uint64    `json:"rxBytes"`
+	TxBytes  uint64    `json:"txBytes"`
+	RxRate   float64   `json:"rxRate"`
+	TxRate   float64   `json:"txRate"`
 }
 
 type Event struct {
@@ -90,6 +110,8 @@ type Manager struct {
 	instances        map[string]*instance
 	eventSubscribers map[chan Event]struct{}
 	shuttingDown     bool
+	logsDir          string
+	logFileMu        sync.Mutex
 }
 
 func normalizeConfig(name string, cfg Config) Config {
@@ -134,6 +156,114 @@ func NewManager() *Manager {
 	}
 }
 
+func (m *Manager) SetLogsDir(dir string) {
+	if dir == "" {
+		return
+	}
+	_ = os.MkdirAll(dir, 0o700)
+	m.mu.Lock()
+	m.logsDir = dir
+	m.mu.Unlock()
+}
+
+func (m *Manager) logFilePath(name string) string {
+	m.mu.RLock()
+	dir := m.logsDir
+	m.mu.RUnlock()
+	if dir == "" {
+		return ""
+	}
+	safe := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
+			return r
+		}
+		return '_'
+	}, name)
+	if safe == "" {
+		safe = "instance"
+	}
+	return filepath.Join(dir, safe+".ndjson")
+}
+
+func (m *Manager) appendLogFile(name string, entry LogEntry) {
+	path := m.logFilePath(name)
+	if path == "" {
+		return
+	}
+	data, err := json.Marshal(entry)
+	if err != nil {
+		return
+	}
+	data = append(data, '\n')
+	m.logFileMu.Lock()
+	defer m.logFileMu.Unlock()
+	if stat, err := os.Stat(path); err == nil && stat.Size()+int64(len(data)) > maxLogFileBytes {
+		for i := logFileBackups - 1; i >= 1; i-- {
+			_ = os.Rename(path+"."+strconv.Itoa(i), path+"."+strconv.Itoa(i+1))
+		}
+		_ = os.Rename(path, path+".1")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	_, _ = f.Write(data)
+	_ = f.Close()
+}
+
+func (m *Manager) loadPersistedLogs(name string, inst *instance) {
+	path := m.logFilePath(name)
+	if path == "" {
+		return
+	}
+	stat, err := os.Stat(path)
+	if err != nil || stat.Size() == 0 {
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	// Read at most the last 512 KiB so startup stays cheap even for large logs.
+	const maxRead = 512 << 10
+	start := stat.Size() - maxRead
+	if start < 0 {
+		start = 0
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxRead))
+	if err != nil {
+		return
+	}
+	lines := strings.Split(string(data), "\n")
+	if start > 0 && len(lines) > 0 {
+		lines = lines[1:]
+	}
+	entries := make([]LogEntry, 0, len(lines))
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var entry LogEntry
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			continue
+		}
+		if entry.At.IsZero() {
+			entry.At = time.Now()
+		}
+		entries = append(entries, entry)
+	}
+	inst.logMu.Lock()
+	for _, entry := range entries {
+		inst.logs.add(entry)
+	}
+	inst.logMu.Unlock()
+}
+
 func (m *Manager) Add(name string, cfg Config) error {
 	if name == "" {
 		return errors.New("instance name is required")
@@ -152,14 +282,16 @@ func (m *Manager) Add(name string, cfg Config) error {
 		m.mu.Unlock()
 		return fmt.Errorf("instance %s already exists", name)
 	}
-	m.instances[name] = &instance{
+	inst := &instance{
 		cfg:            cfg,
 		logs:           newRingBuffer(cfg.LogLines),
 		logSubscribers: make(map[chan LogEntry]struct{}),
 		runtimeStats:   make(map[string]string),
 	}
+	m.instances[name] = inst
 	m.mu.Unlock()
 
+	m.loadPersistedLogs(name, inst)
 	m.publishEvent(Event{Type: "added", Name: name, At: time.Now()})
 	return nil
 }
@@ -196,6 +328,7 @@ func (m *Manager) Update(name string, cfg Config) error {
 	inst.logMu.Lock()
 	inst.logs = newRingBuffer(nextCfg.LogLines)
 	inst.logMu.Unlock()
+	m.loadPersistedLogs(name, inst)
 
 	if wasRunning {
 		if err := m.startInstance(inst, true, nil); err != nil {
@@ -302,6 +435,18 @@ func (m *Manager) Logs(name string, stream string, n int) []LogEntry {
 	inst.logMu.RLock()
 	defer inst.logMu.RUnlock()
 	return inst.logs.list(n, stream)
+}
+
+func (m *Manager) Metrics(name string) []MetricPoint {
+	inst, err := m.getInstance(name)
+	if err != nil {
+		return nil
+	}
+	inst.logMu.RLock()
+	defer inst.logMu.RUnlock()
+	out := make([]MetricPoint, len(inst.metrics))
+	copy(out, inst.metrics)
+	return out
 }
 
 func (m *Manager) LogSubscribe(name string) (<-chan LogEntry, func(), error) {
@@ -420,7 +565,7 @@ func (m *Manager) startInstance(inst *instance, isRestart bool, retry chan struc
 	}
 	cmd := exec.Command(binary, inst.cfg.Args...)
 	cmd.Dir = inst.cfg.WorkDir
-	cmd.Env = mergeEnv(inst.cfg.Env)
+	cmd.Env = mergeEnv(inst.cfg.Env, !inst.cfg.TUIEnabled)
 	cmd.SysProcAttr = procAttrForPTY(0)
 
 	var ptyMaster *os.File
@@ -469,7 +614,11 @@ func (m *Manager) startInstance(inst *instance, isRestart bool, retry chan struc
 	inst.logMu.Lock()
 	inst.logs.add(startupEntry)
 	inst.logMu.Unlock()
+	m.appendLogFile(inst.cfg.Name, startupEntry)
 
+	if statsPath := statsJSONPathFromArgs(inst.cfg.Args); statsPath != "" {
+		m.startStatsPoller(inst, statsPath)
+	}
 	m.StartHealthCheck(name)
 	m.publishEvent(Event{Type: eventType(isRestart, "restarted", "started"), Name: name, At: now})
 	if ptyMaster != nil {
@@ -520,6 +669,7 @@ func (m *Manager) stopInstance(inst *instance) error {
 func (m *Manager) waitForExit(inst *instance, cmd *exec.Cmd) {
 
 	err := cmd.Wait()
+	m.stopStatsPoller(inst)
 	now := time.Now()
 	exit := ExitState{At: now}
 	if err == nil {
@@ -586,6 +736,52 @@ func (m *Manager) waitForExit(inst *instance, cmd *exec.Cmd) {
 	}
 }
 
+func (m *Manager) captureLogs(inst *instance, stream string, reader io.Reader) {
+	scanner := bufio.NewScanner(reader)
+	buf := make([]byte, 0, 64*1024)
+	scanner.Buffer(buf, 1024*1024)
+	for scanner.Scan() {
+		entry := LogEntry{At: time.Now(), Stream: stream, Text: scanner.Text()}
+		inst.logMu.Lock()
+		inst.logs.add(entry)
+		for ch := range inst.logSubscribers {
+			select {
+			case ch <- entry:
+			default:
+			}
+		}
+		inst.logMu.Unlock()
+	}
+	if err := scanner.Err(); err != nil {
+		log.Printf("instance %s %s log read error: %v", inst.cfg.Name, stream, err)
+	}
+}
+
+func (m *Manager) capturePipeLog(inst *instance, stream string, reader io.ReadCloser) {
+	defer reader.Close()
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 128*1024), 2*1024*1024)
+	for scanner.Scan() {
+		text := scanner.Text()
+		if text == "" {
+			continue
+		}
+		entry := LogEntry{At: time.Now(), Stream: stream, Text: text}
+		inst.logMu.Lock()
+		inst.logs.add(entry)
+		for ch := range inst.logSubscribers {
+			select {
+			case ch <- entry:
+			default:
+			}
+		}
+		inst.logMu.Unlock()
+		m.appendLogFile(inst.cfg.Name, entry)
+	}
+	if err := scanner.Err(); err != nil && !errors.Is(err, io.EOF) {
+		log.Printf("instance %s %s read error: %v", inst.cfg.Name, stream, err)
+	}
+}
 
 func (m *Manager) capturePty(inst *instance, reader io.ReadCloser) {
 	defer func() {
@@ -686,6 +882,7 @@ func (m *Manager) capturePty(inst *instance, reader io.ReadCloser) {
 			}
 		}
 		inst.logMu.Unlock()
+		m.appendLogFile(inst.cfg.Name, entry)
 	}
 	if err := scanner.Err(); err != nil && !errors.Is(err, os.ErrClosed) && !errors.Is(err, io.EOF) {
 		log.Printf("instance %s pty read error: %v", inst.cfg.Name, err)
@@ -747,8 +944,204 @@ func snapshotStatus(name string, inst *instance) *StatusResponse {
 	}
 }
 
-func mergeEnv(extra map[string]string) []string {
+type statsJSONLine struct {
+	Runtime struct {
+		Phase               string `json:"phase"`
+		MuxActiveLinks      int    `json:"mux_active_links"`
+		MuxReceiverOrdering string `json:"mux_receiver_ordering"`
+		MuxFallbackReason   string `json:"mux_fallback_reason"`
+		Traffic             struct {
+			RxBytes uint64 `json:"rx_bytes"`
+			TxBytes uint64 `json:"tx_bytes"`
+		} `json:"traffic"`
+	} `json:"runtime"`
+}
+
+func statsJSONPathFromArgs(args []string) string {
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "--stats-json=") {
+			path := strings.TrimPrefix(arg, "--stats-json=")
+			if path != "" && path != "stdout" {
+				return path
+			}
+		}
+	}
+	return ""
+}
+
+func readLastStatsLine(path string) (*statsJSONLine, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	stat, err := f.Stat()
+	if err != nil || stat.Size() == 0 {
+		return nil, nil
+	}
+	const maxTail = 256 << 10
+	start := stat.Size() - maxTail
+	if start < 0 {
+		start = 0
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxTail))
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(string(data), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		var parsed statsJSONLine
+		if err := json.Unmarshal([]byte(line), &parsed); err != nil {
+			continue
+		}
+		return &parsed, nil
+	}
+	return nil, nil
+}
+
+func formatByteRate(bytesPerSecond float64) string {
+	if bytesPerSecond < 0 {
+		bytesPerSecond = 0
+	}
+	units := []string{"B/s", "KB/s", "MB/s", "GB/s"}
+	v := bytesPerSecond
+	i := 0
+	for v >= 1024 && i < len(units)-1 {
+		v /= 1024
+		i++
+	}
+	return fmt.Sprintf("%.2f %s", v, units[i])
+}
+
+func formatByteSize(bytes uint64) string {
+	units := []string{"B", "KB", "MB", "GB", "TB"}
+	v := float64(bytes)
+	i := 0
+	for v >= 1024 && i < len(units)-1 {
+		v /= 1024
+		i++
+	}
+	return fmt.Sprintf("%.2f %s", v, units[i])
+}
+
+func (m *Manager) startStatsPoller(inst *instance, path string) {
+	m.stopStatsPoller(inst)
+	stopCh := make(chan struct{})
+	doneCh := make(chan struct{})
+	inst.mu.Lock()
+	inst.statsStopCh = stopCh
+	inst.statsDoneCh = doneCh
+	inst.mu.Unlock()
+
+	go func() {
+		defer close(doneCh)
+		var prevRx, prevTx uint64
+		var hasPrev bool
+		prevAt := time.Now()
+		update := func() {
+			line, err := readLastStatsLine(path)
+			if err != nil || line == nil {
+				return
+			}
+			now := time.Now()
+			rx := line.Runtime.Traffic.RxBytes
+			tx := line.Runtime.Traffic.TxBytes
+			var rxRate, txRate float64
+			if hasPrev && rx >= prevRx && tx >= prevTx {
+				elapsed := now.Sub(prevAt).Seconds()
+				if elapsed > 0 {
+					rxRate = float64(rx-prevRx) / elapsed
+					txRate = float64(tx-prevTx) / elapsed
+				}
+			}
+			prevRx, prevTx = rx, tx
+			hasPrev = true
+			prevAt = now
+
+			phase := line.Runtime.Phase
+			links := line.Runtime.MuxActiveLinks
+			ordering := line.Runtime.MuxReceiverOrdering
+			fallback := line.Runtime.MuxFallbackReason
+
+			inst.logMu.Lock()
+			if inst.runtimeStats == nil {
+				inst.runtimeStats = make(map[string]string)
+			}
+			inst.runtimeStats["phase"] = phase
+			inst.runtimeStats["mux state"] = fmt.Sprintf("%s links=%d", phase, links)
+			linkState := ordering
+			if linkState == "" {
+				linkState = "unknown"
+			}
+			if fallback != "" {
+				linkState += " fallback=" + fallback
+			}
+			inst.runtimeStats["link state"] = linkState
+			inst.runtimeStats["sessions"] = strconv.Itoa(links)
+			inst.runtimeStats["rx"] = formatByteRate(rxRate)
+			inst.runtimeStats["tx"] = formatByteRate(txRate)
+			inst.runtimeStats["rx_total"] = formatByteSize(rx)
+			inst.runtimeStats["tx_total"] = formatByteSize(tx)
+			inst.metrics = append(inst.metrics, MetricPoint{
+				At:       now,
+				Phase:    phase,
+				Links:    links,
+				Ordering: ordering,
+				Fallback: fallback,
+				RxBytes:  rx,
+				TxBytes:  tx,
+				RxRate:   rxRate,
+				TxRate:   txRate,
+			})
+			if len(inst.metrics) > maxMetricPoints {
+				inst.metrics = append([]MetricPoint(nil), inst.metrics[len(inst.metrics)-maxMetricPoints:]...)
+			}
+			inst.logMu.Unlock()
+		}
+
+		update()
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				update()
+			}
+		}
+	}()
+}
+
+func (m *Manager) stopStatsPoller(inst *instance) {
+	inst.mu.Lock()
+	stopCh := inst.statsStopCh
+	doneCh := inst.statsDoneCh
+	inst.statsStopCh = nil
+	inst.statsDoneCh = nil
+	inst.mu.Unlock()
+	if stopCh != nil {
+		close(stopCh)
+		if doneCh != nil {
+			<-doneCh
+		}
+	}
+}
+
+func mergeEnv(extra map[string]string, disableTUI bool) []string {
 	env := os.Environ()
+	if disableTUI {
+		if _, ok := extra["PPP_NO_TUI"]; !ok {
+			env = append(env, "PPP_NO_TUI=true")
+		}
+	}
 	for k, v := range extra {
 		env = append(env, k+"="+v)
 	}

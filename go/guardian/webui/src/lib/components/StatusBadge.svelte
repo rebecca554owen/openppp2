@@ -22,6 +22,8 @@
     background: #161b22;
     font-size: 0.82rem;
     color: #c9d1d9;
+    flex: none;
+    white-space: nowrap;
   }
 
   i {

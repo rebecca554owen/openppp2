@@ -29,6 +29,9 @@ type instance struct {
 	logs            *ringBuffer
 	logSubscribers  map[chan LogEntry]struct{}
 	runtimeStats    map[string]string
+	metrics         []MetricPoint
+	statsStopCh     chan struct{}
+	statsDoneCh     chan struct{}
 }
 
 // Caller holds i.mu. Closing the token wakes a worker still in backoff.

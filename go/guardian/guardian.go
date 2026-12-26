@@ -29,8 +29,24 @@ func NewGuardian(cfg *GuardianConfig, configPath string) (*Guardian, error) {
 		profiles:   profile.NewManager(cfg.ProfilesDir, profile.BackupConfig{Enabled: cfg.Backup.Enabled, MaxBackups: cfg.Backup.MaxBackups, Dir: cfg.Backup.Dir}),
 		binaries:   binary.NewManager(cfg.BinariesDir),
 	}
+	logsDir := cfg.LogsDir
+	if logsDir == "" {
+		logsDir = "logs"
+		if cfg.ProfilesDir != "" && filepath.IsAbs(cfg.ProfilesDir) {
+			logsDir = filepath.Join(filepath.Dir(cfg.ProfilesDir), logsDir)
+		}
+	}
+	g.instances.SetLogsDir(logsDir)
 
-	scanDirs := []string{".", "./", "../bin/", "../../bin/", "/usr/local/bin/"}
+	if restored := g.binaries.Restore(cfg.Binaries); restored > 0 {
+		log.Printf("guardian: restored %d persisted binaries", restored)
+	}
+
+	scanDirs := make([]string, 0, 6)
+	if cfg.BinariesDir != "" {
+		scanDirs = append(scanDirs, cfg.BinariesDir)
+	}
+	scanDirs = append(scanDirs, ".", "./", "../bin/", "../../bin/", "/usr/local/bin/")
 	seenDirs := make(map[string]struct{}, len(scanDirs))
 	for _, dir := range scanDirs {
 		cleanDir := filepath.Clean(dir)
@@ -165,6 +181,11 @@ func (g *Guardian) SaveConfig() error {
 	for i := range instances {
 		if _, ok := active[instances[i].Name]; ok {
 			merged = append(merged, enabledInstanceConfig(&instances[i]))
+		}
+	}
+	if g.binaries != nil {
+		if binaries, err := g.binaries.List(); err == nil {
+			g.cfg.Binaries = binaries
 		}
 	}
 
