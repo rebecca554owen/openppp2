@@ -108,7 +108,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('ARTIFACT="openppp2-linux-amd64${{ matrix.suffix }}.zip"', workflows["build-linux-amd64.yml"])
         self.assertIn('ARTIFACT="openppp2-linux-amd64-debian10.zip"', workflows["build-linux-amd64.yml"])
         self.assertIn('ARTIFACT="openppp2-linux-amd64-asan.zip"', workflows["build-linux-amd64.yml"])
-        self.assertIn('"openppp2-windows-${{ matrix.platform }}-${{ matrix.configuration }}.zip"', workflows["build-windows-x64.yml"])
+        # x64 separates the Slint portable-candidate archive with a "-rc-kernel"
+        # suffix, so the zip name is built from $suffix, not a literal.
+        self.assertIn('$zip = "openppp2-windows-${{ matrix.platform }}-${{ matrix.configuration }}$suffix.zip"',
+                      workflows["build-windows-x64.yml"])
+        self.assertIn("$suffix = if ($isCandidate) { '-rc-kernel' } else { '' }",
+                      workflows["build-windows-x64.yml"])
         self.assertIn('"openppp2-windows-${{ matrix.platform }}-${{ matrix.configuration }}.zip"', workflows["build-windows-arm64.yml"])
 
     def test_asan_archives_are_retained_and_labeled_diagnostic(self):
