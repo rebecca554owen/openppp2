@@ -13,7 +13,7 @@ func (s *Server) handleGuardianStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	Success(w, map[string]any{
-		"version":       "0.1.0",
+		"version":       Version,
 		"uptime":        fmtDuration(time.Since(s.startedAt)),
 		"instanceCount": len(s.instanceMgr.List()),
 		"binariesCount": len(binaries),
