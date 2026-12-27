@@ -4503,7 +4503,7 @@ dependencies = [
 
 [[package]]
 name = "openppp2-client-desktop"
-version = "2.1.13"
+version = "2.1.14"
 dependencies = [
  "openppp2-client-core",
  "serde_json",
