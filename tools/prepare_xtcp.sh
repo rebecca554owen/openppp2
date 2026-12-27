@@ -2,9 +2,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REVISION="c9dd5601384201b396b1b6599c6c868097da5dcf"
-ARCHIVE_SHA256="6a9988d5bf5a039bd9bd0d0c7162e33afc1c60013af10f73abc82d0dc82b2631"
-SOURCE_URL="https://github.com/liulilittle/xtcp/archive/${REVISION}.tar.gz"
+REVISION="42f1583a9b62da8c46e1ba954da3b804d058fcf2"
+ARCHIVE_SHA256="2bd4fd5b871e3116407266093e7bb7eaac9d8a66ecb3b257b2d0c346cc9faa47"
+SOURCE_URL="https://github.com/rebecca554owen/xtcp/archive/${REVISION}.tar.gz"
 DESTINATION="${XTCP_SOURCE_DIR:-${ROOT}/third-party/xtcp}"
 MARKER="${DESTINATION}/.openppp2-xtcp-revision"
 PATCH_MARKER="${DESTINATION}/.openppp2-xtcp-patches"
